@@ -297,6 +297,18 @@ describe("Viewer", () => {
     assert.equal(t.frames.at(-1), frameEscape(dark, moved, DARK));
   });
 
+  test("a resize that only moves the image, while a frame waits to be drawn, ends on that frame", async () => {
+    const t = setup(FULL_SCREEN);
+    t.opened.resolve(t.page);
+    await t.events().frame(solid(t.openedAt(), DARK));
+    const white = solid(t.openedAt(), WHITE);
+    void t.events().frame(white);
+    t.resize({ cols: 211, rows: 65 });
+    await until(() => t.frames.length === 3);
+    const moved = resolveFrameGeometry({ cols: 211, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES);
+    assert.equal(t.frames.at(-1), frameEscape(white, moved, WHITE));
+  });
+
   test("a resize that leaves margins where there were none draws the last frame again with their color", async () => {
     const t = setup();
     t.opened.resolve(t.page);

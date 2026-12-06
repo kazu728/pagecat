@@ -117,7 +117,7 @@ export class Viewer {
     if (kept) {
       const shown = this.gate.shown;
       const redraw = previous.left !== this.geometry.left || (this.background === null && hasMargins(this.geometry));
-      if (shown && redraw) this.draw(shown, () => true).catch((e) => this.deps.fail(e));
+      if (shown && redraw) this.draw(shown).catch((e) => this.deps.fail(e));
       return;
     }
     this.resizePending = true;
@@ -147,13 +147,13 @@ export class Viewer {
     });
   }
 
-  private show(pngBase64: string): Promise<void> {
-    return this.draw(pngBase64, () => this.gate.accept(pngBase64));
+  private async show(pngBase64: string): Promise<void> {
+    if (this.gate.accept(pngBase64)) await this.draw(pngBase64);
   }
 
-  private draw(pngBase64: string, accept: () => boolean): Promise<void> {
+  private draw(pngBase64: string): Promise<void> {
     const drawn = this.drawing.then(async () => {
-      if (this.deps.isShuttingDown() || !accept()) return;
+      if (this.deps.isShuttingDown()) return;
       this.background = hasMargins(this.geometry) ? ((await leftEdgeColor(pngBase64)) ?? this.background) : null;
       if (this.deps.isShuttingDown() || !pngFits(pngBase64, this.geometry)) return;
       await this.deps.terminal.writeAndWait(frameEscape(pngBase64, this.geometry, this.background));
