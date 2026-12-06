@@ -156,11 +156,10 @@ describe("Mouse", () => {
     ]);
   });
 
-  test("reports on the status line, and presses and plain moves outside the image, do not reach the page", () => {
+  test("presses and plain moves outside the image do not reach the page", () => {
     const statusRow = (G.screen.rows - 1) * CELL.cellHpx;
     report({ kind: "press", button: "left", x: 10, y: statusRow });
     report({ kind: "release", button: "left", x: 10, y: statusRow });
-    report({ kind: "wheel", dx: 0, dy: 1, x: 10, y: G.heightPx });
     move(G.widthPx, 10);
     mock.timers.tick(16);
     assert.deepEqual(sent, []);
@@ -169,6 +168,17 @@ describe("Mouse", () => {
     move(G.widthPx - 1, G.heightPx - 1);
     mock.timers.tick(16);
     assert.deepEqual(sent.at(-1), { type: "mouseMoved", x: 727.5, y: 495.5, button: "none", buttons: 0 });
+  });
+
+  test("a drag released on the status line is released at the image's bottom edge", () => {
+    const statusRow = (G.screen.rows - 1) * CELL.cellHpx;
+    report({ kind: "press", button: "left", x: 10, y: 10 });
+    report({ kind: "release", button: "left", x: 10, y: statusRow });
+    assert.deepEqual(sent.map((e) => [e.type, e.y]), [
+      ["mousePressed", 5],
+      ["mouseMoved", (G.heightPx - 1) / 2],
+      ["mouseReleased", (G.heightPx - 1) / 2],
+    ]);
   });
 });
 
@@ -231,16 +241,13 @@ describe("Mouse beside an image narrower than the pane", () => {
     }
   });
 
-  test("below the image, above the status line, the wheel and a drag reach the bottom edge, and nothing else", () => {
+  test("below the image the wheel and a drag reach the bottom edge, and nothing else", () => {
     const tall = resolveFrameGeometry({ cols: 104, rows: 34 }, CELL, 2, null);
     const below = tall.heightPx;
-    const status = (tall.screen.rows - 1) * CELL.cellHpx;
     const bottom = (tall.heightPx - 1) / 2;
-    assert.ok(below < status);
     const at = (r: MouseReport) => mouse.report(r, tall);
     at({ kind: "press", button: "left", x: 100, y: below });
     at({ kind: "move", button: null, x: 100, y: below });
-    at({ kind: "wheel", dx: 0, dy: 1, x: 100, y: status });
     mock.timers.tick(16);
     assert.deepEqual(sent, []);
     at({ kind: "wheel", dx: 0, dy: 1, x: 100, y: below });

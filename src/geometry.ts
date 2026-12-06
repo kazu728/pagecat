@@ -9,7 +9,7 @@ export interface ScreenSize {
 }
 
 const RGBA_BYTES = 4;
-export const STATUS_ROWS = 1;
+const STATUS_ROWS = 1;
 const CSS_PX_PER_CELL_HEIGHT = 16;
 const SCALE_STEPS = 2;
 

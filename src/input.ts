@@ -1,5 +1,5 @@
 import type { Protocol } from "puppeteer-core";
-import { STATUS_ROWS, type FrameGeometry } from "./geometry.ts";
+import type { FrameGeometry } from "./geometry.ts";
 import type { Input } from "./terminal.ts";
 
 export type MouseEvent = Protocol.Input.DispatchMouseEventRequest;
@@ -50,11 +50,7 @@ function firstButton(buttons: number): Button | "none" {
   return PRESSABLE.find((b) => buttons & BUTTON_BITS[b]) ?? "none";
 }
 
-/**
- * Reports on the status line are not the page's, and of those elsewhere outside the image, only a
- * wheel turn or a drag is, taken to the image's nearest edge. Moves and wheel turns are sent at most
- * once per batch, since a trackpad reports hundreds of them for one gesture.
- */
+/** Moves and wheel turns are sent at most once per batch, since a trackpad reports hundreds of them for one gesture. */
 export class Mouse {
   private readonly dispatch: (event: MouseEvent) => void;
   private buttons = 0;
@@ -67,8 +63,7 @@ export class Mouse {
   }
 
   report(report: MouseReport, geometry: FrameGeometry): void {
-    const { screen, left, cell, widthPx, heightPx, scale } = geometry;
-    if (report.y >= (screen.rows - STATUS_ROWS) * cell.cellHpx) return;
+    const { left, cell, widthPx, heightPx, scale } = geometry;
     const imageX = report.x - left * cell.cellWpx;
     const outside = imageX < 0 || imageX >= widthPx || report.y >= heightPx;
     const reachesEdge = report.kind === "wheel" || (report.kind !== "press" && this.buttons !== 0);
