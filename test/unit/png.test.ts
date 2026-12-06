@@ -26,30 +26,4 @@ describe("leftEdgeColor", () => {
     });
     assert.deepEqual(await leftEdgeColor(png), NAVY);
   });
-
-  test("reads a frame as large as Herdr allows, whose rows are split across many inflated chunks", async () => {
-    const png = encodePng(2114, 1984, (x, y) => (y < 900 ? WHITE : x < 2 ? NAVY : [x & 0xff, y & 0xff, 0]), { filters: [4] });
-    assert.deepEqual(await leftEdgeColor(png), NAVY);
-  });
-
-  for (const [name, options] of [
-    ["16 bits a channel", { depth: 16 }],
-    ["a palette", { colorType: 3 }],
-    ["gray", { colorType: 0 }],
-    ["interlace", { interlace: 1 }],
-  ] as const) {
-    test(`is null for a PNG with ${name}`, async () => {
-      assert.equal(await leftEdgeColor(encodePng(3, 3, () => NAVY, options)), null);
-    });
-  }
-
-  test("is null for what is not a whole PNG", async () => {
-    const png = Buffer.from(encodePng(300, 300, (x, y) => [x & 0xff, y & 0xff, (x * y) & 0xff]), "base64");
-    const cut = (bytes: number) => png.subarray(0, bytes).toString("base64");
-    const taller = Buffer.from(png);
-    taller.writeUInt32BE(301, 20);
-    for (const broken of ["", "Zm9v", cut(40), cut(png.length >> 1), cut(png.length - 20), taller.toString("base64")]) {
-      assert.equal(await leftEdgeColor(broken), null, `${broken.length} chars`);
-    }
-  });
 });

@@ -7,8 +7,7 @@ const CHUNK_OVERHEAD_BYTES = 12;
 export interface Image {
   width: number;
   height: number;
-  /** How many pixels are within `tolerance` of a color on each channel. */
-  count(color: readonly [number, number, number], tolerance?: number): number;
+  count(color: Rgb, tolerance?: number): number;
 }
 
 function paeth(a: number, b: number, c: number): number {
@@ -17,7 +16,13 @@ function paeth(a: number, b: number, c: number): number {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-/** Reads the PNGs Chrome makes: 8 bits a channel, RGB or RGBA, not interlaced. */
+function predicted(pixels: Buffer, filter: number, at: number, x: number, y: number, stride: number, channels: number): number {
+  const left = x >= channels ? pixels[at - channels]! : 0;
+  const up = y > 0 ? pixels[at - stride]! : 0;
+  const corner = x >= channels && y > 0 ? pixels[at - stride - channels]! : 0;
+  return [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]!;
+}
+
 export function decodePng(png: Buffer): Image {
   const data: Buffer[] = [];
   for (let at = SIGNATURE_BYTES; at < png.length; at += png.readUInt32BE(at) + CHUNK_OVERHEAD_BYTES) {
@@ -32,11 +37,7 @@ export function decodePng(png: Buffer): Image {
     const filter = raw[y * (stride + 1)]!;
     for (let x = 0; x < stride; x++) {
       const at = y * stride + x;
-      const left = x >= channels ? pixels[at - channels]! : 0;
-      const up = y > 0 ? pixels[at - stride]! : 0;
-      const corner = x >= channels && y > 0 ? pixels[at - stride - channels]! : 0;
-      const predicted = [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]!;
-      pixels[at] = raw[y * (stride + 1) + 1 + x]! + predicted;
+      pixels[at] = raw[y * (stride + 1) + 1 + x]! + predicted(pixels, filter, at, x, y, stride, channels);
     }
   }
   return {
@@ -56,7 +57,7 @@ export function encodePng(
   width: number,
   height: number,
   color: (x: number, y: number) => Rgb,
-  { channels = 3, filters = [0], depth = 8, colorType = channels === 4 ? 6 : 2, interlace = 0 }: Partial<Record<"channels" | "depth" | "colorType" | "interlace", number>> & { filters?: number[] } = {},
+  { channels = 3, filters = [0] }: { channels?: number; filters?: number[] } = {},
 ): string {
   const stride = width * channels;
   const pixels = Buffer.alloc(stride * height, 0xff);
@@ -69,11 +70,7 @@ export function encodePng(
     raw[y * (stride + 1)] = filter;
     for (let x = 0; x < stride; x++) {
       const at = y * stride + x;
-      const left = x >= channels ? pixels[at - channels]! : 0;
-      const up = y > 0 ? pixels[at - stride]! : 0;
-      const corner = x >= channels && y > 0 ? pixels[at - stride - channels]! : 0;
-      const predicted = [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]!;
-      raw[y * (stride + 1) + 1 + x] = (pixels[at]! - predicted) & 0xff;
+      raw[y * (stride + 1) + 1 + x] = (pixels[at]! - predicted(pixels, filter, at, x, y, stride, channels)) & 0xff;
     }
   }
   const chunk = (type: string, data: Buffer) => {
@@ -87,7 +84,7 @@ export function encodePng(
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
-  ihdr.set([depth, colorType, 0, 0, interlace], 8);
+  ihdr.set([8, channels === 4 ? 6 : 2, 0, 0, 0], 8);
   const compressed = deflateSync(raw);
   const half = compressed.length >> 1;
   return Buffer.concat([

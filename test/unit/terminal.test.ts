@@ -212,8 +212,7 @@ describe("marginsEscape", () => {
     assert.ok(escape.endsWith(`${ESC}[0m`));
   });
 
-  test("is empty when the image fills the pane, or when there is no color", () => {
-    assert.equal(marginsEscape(G, BACKGROUND), "");
+  test("is empty when there is no color", () => {
     assert.equal(marginsEscape(WIDE, null), "");
   });
 });

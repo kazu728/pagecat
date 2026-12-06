@@ -20,7 +20,6 @@ async function bundle() {
     platform: "node",
     format: "esm",
     target: "node26",
-    // An ES module has no require, which the bundled CommonJS packages call for Node's own modules.
     banner: { js: 'import{createRequire as __createRequire}from"node:module";const require=__createRequire(import.meta.url);' },
     metafile: true,
   });

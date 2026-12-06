@@ -87,7 +87,6 @@ async function untilReady(page: BrowserPage): Promise<void> {
   }
 }
 
-/** A file that cannot be read, as while an editor replaces it, leaves the page as it is. */
 async function fill(page: BrowserPage, mdPath: string): Promise<boolean> {
   let html: string;
   try {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { Page as BrowserPage } from "puppeteer-core";
@@ -12,8 +12,6 @@ import { markdownShell } from "../../src/markdown/page.ts";
 import { Page, type PageEvents } from "../../src/page.ts";
 
 const exe = await resolveExecutable();
-
-const fixture = (name: string) => resolve(import.meta.dirname, "fixtures", name);
 
 const SCALE = 2;
 const CELL = { cellWpx: 14, cellHpx: 31 };

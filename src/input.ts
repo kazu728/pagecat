@@ -1,5 +1,5 @@
 import type { Protocol } from "puppeteer-core";
-import { STATUS_ROWS, type FrameGeometry } from "./geometry.ts";
+import type { FrameGeometry } from "./geometry.ts";
 import type { Input } from "./terminal.ts";
 
 export type MouseEvent = Protocol.Input.DispatchMouseEventRequest;
@@ -20,7 +20,6 @@ const WHEEL_STEPS = [
   [1, 0],
 ] as const;
 
-/** An SGR mouse report. With mode 1016 the position is in the terminal's pixels from the top left. */
 export type MouseReport =
   | { kind: "press" | "release"; button: Button; x: number; y: number }
   | { kind: "move"; button: Button | null; x: number; y: number }
@@ -50,11 +49,6 @@ function firstButton(buttons: number): Button | "none" {
   return PRESSABLE.find((b) => buttons & BUTTON_BITS[b]) ?? "none";
 }
 
-/**
- * Reports on the status line are not the page's, and of those elsewhere outside the image, only a
- * wheel turn or a drag is, taken to the image's nearest edge. Moves and wheel turns are sent at most
- * once per batch, since a trackpad reports hundreds of them for one gesture.
- */
 export class Mouse {
   private readonly dispatch: (event: MouseEvent) => void;
   private buttons = 0;
@@ -67,8 +61,7 @@ export class Mouse {
   }
 
   report(report: MouseReport, geometry: FrameGeometry): void {
-    const { screen, left, cell, widthPx, heightPx, scale } = geometry;
-    if (report.y >= (screen.rows - STATUS_ROWS) * cell.cellHpx) return;
+    const { left, cell, widthPx, heightPx, scale } = geometry;
     const imageX = report.x - left * cell.cellWpx;
     const outside = imageX < 0 || imageX >= widthPx || report.y >= heightPx;
     const reachesEdge = report.kind === "wheel" || (report.kind !== "press" && this.buttons !== 0);
@@ -86,15 +79,12 @@ export class Mouse {
         return this.schedule();
       }
       case "move":
-        // A release outside the pane may never be reported, so a move without the button ends the drag.
         if (!report.button && this.buttons) {
           this.flush();
           for (const button of PRESSABLE) if (this.buttons & BUTTON_BITS[button]) this.release(button, x, y);
         }
         this.move = { x, y };
         return this.schedule();
-      // Chrome ends a drag where the last move left it, so the moves held back go first, and a
-      // release first moves to where the button came up.
       case "press":
         if (this.buttons & BUTTON_BITS[report.button]) return;
         this.flush();

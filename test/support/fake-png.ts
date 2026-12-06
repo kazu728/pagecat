@@ -1,4 +1,3 @@
-/** Just enough of a PNG for its size to be read: the signature and the IHDR chunk, then `body`. */
 export function fakePng(width: number, height: number, body = ""): string {
   const head = Buffer.alloc(33);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head, 0);

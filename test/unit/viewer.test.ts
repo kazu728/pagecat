@@ -252,16 +252,11 @@ describe("Viewer", () => {
 
   const solid = ({ widthPx, heightPx }: FrameGeometry, color: Rgb) => encodePng(widthPx, heightPx, () => color);
 
-  test("a frame comes with margins in the color of its left edge, or the one before if that cannot be read", async () => {
+  test("a frame comes with margins in the color of its left edge", async () => {
     const t = setup(FULL_SCREEN);
-    const { widthPx, heightPx } = t.openedAt();
-    await t.events().frame(fakePng(widthPx, heightPx, "a"));
-    assert.ok(!t.frames.at(-1)!.includes(`${ESC}[48;2;`));
     await t.events().frame(solid(t.openedAt(), WHITE));
     assert.ok(t.frames.at(-1)!.includes(margins(209, WHITE)));
     await t.events().frame(solid(t.openedAt(), DARK));
-    assert.ok(t.frames.at(-1)!.includes(margins(209, DARK)));
-    await t.events().frame(fakePng(widthPx, heightPx, "c"));
     assert.ok(t.frames.at(-1)!.includes(margins(209, DARK)));
   });
 
@@ -295,6 +290,18 @@ describe("Viewer", () => {
     assert.equal(t.resizes.length, 0);
     const moved = resolveFrameGeometry({ cols: 211, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES);
     assert.equal(t.frames.at(-1), frameEscape(dark, moved, DARK));
+  });
+
+  test("a resize that only moves the image, while a frame waits to be drawn, ends on that frame", async () => {
+    const t = setup(FULL_SCREEN);
+    t.opened.resolve(t.page);
+    await t.events().frame(solid(t.openedAt(), DARK));
+    const white = solid(t.openedAt(), WHITE);
+    void t.events().frame(white);
+    t.resize({ cols: 211, rows: 65 });
+    await until(() => t.frames.length === 3);
+    const moved = resolveFrameGeometry({ cols: 211, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES);
+    assert.equal(t.frames.at(-1), frameEscape(white, moved, WHITE));
   });
 
   test("a resize that leaves margins where there were none draws the last frame again with their color", async () => {

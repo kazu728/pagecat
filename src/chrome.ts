@@ -17,7 +17,6 @@ export async function resolveExecutable(): Promise<string | null> {
 }
 
 export function findOnPath(names: readonly string[], pathEnv: string): string | null {
-  // Relative entries (and empty ones, which mean ".") would launch a binary from the cwd.
   const dirs = pathEnv.split(delimiter).filter(isAbsolute);
   for (const name of names) {
     for (const dir of dirs) {
@@ -33,7 +32,6 @@ export function findOnPath(names: readonly string[], pathEnv: string): string | 
 
 const SCRIPT_HEAD_BYTES = 4096;
 
-/** Snap keeps Chromium from most files outside the home directory, and gives it a /tmp of its own. */
 function isSnap(executable: string): boolean {
   const real = realpathSync(executable);
   if (basename(real) === "snap") return true;
@@ -61,7 +59,6 @@ export class Chrome {
     // No --allow-file-access-from-files: body scripts could read local files over XHR.
     this.browser = await puppeteer.launch({
       executablePath: this.executablePath,
-      // Emulating the scale instead would make the screencast send frames at 1x.
       args: [`--force-device-scale-factor=${scale}`],
       ignoreDefaultArgs: ["--hide-scrollbars"],
       // pipe:true avoids an unauthenticated CDP port on 127.0.0.1 for the whole session.

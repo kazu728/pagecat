@@ -6,9 +6,7 @@ export interface DocumentConfig {
 }
 
 export interface MarkdownDocument {
-  /** Takes the HTML to show next, and returns the URLs of the local images in it. */
   prepare(html: string): string[];
-  /** Shows what was prepared, with the version of each of those images, and says whether that changed the page. */
   show(versions: string[]): boolean;
 }
 
@@ -23,11 +21,6 @@ declare const mermaid: {
   run(options: { nodes: Element[] }): Promise<void>;
 };
 
-/**
- * Runs in the page. Each top-level node is keyed by its HTML, and showing a new version of the file
- * keeps every node whose key is still there, so whatever the reader opened inside it stays open, and
- * Chrome's scroll anchoring keeps the reader's place when nodes above change.
- */
 export function startDocument(config: DocumentConfig): void {
   const article = document.querySelector("article")!;
   const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -47,7 +40,6 @@ export function startDocument(config: DocumentConfig): void {
     }));
   }
 
-  // Mermaid replaces a diagram's source with its SVG, so the source is kept to draw it again in another theme.
   async function drawStaleDiagrams(): Promise<void> {
     const theme = dark.matches ? "dark" : "default";
     const stale = Array.from(article.querySelectorAll<HTMLElement>("pre.mermaid")).filter((node) => node.dataset.theme !== theme);
@@ -91,10 +83,7 @@ export function startDocument(config: DocumentConfig): void {
     if (following) scrollTo({ top: maxTop(), behavior: "instant" });
   }
 
-  // The reader's own scrolling starts following when it goes down to the end, and stops it when it
-  // goes up. Chrome may have scrolled before the wheel event arrives, so the way is taken from the
-  // input. A click stops following too: what it opens near the end would be pulled up out of view,
-  // and a drag of the scrollbar may then go down to the end.
+  // Chrome may have scrolled before the wheel event arrives, so the way is taken from the input.
   function readerScrolls(down: boolean): void {
     if (!down) return follow(false);
     if (atEnd()) follow(true);
@@ -145,12 +134,10 @@ export function startDocument(config: DocumentConfig): void {
   new ResizeObserver(keepEnd).observe(article);
   addEventListener("resize", keepEnd);
 
-  // Nothing in a template loads or runs, so its images can be pointed at their files before they are shown.
   const template = document.createElement("template");
   let images: { element: Element; url: URL }[] = [];
   const keys = new WeakMap<Node, string>();
 
-  // The math and the code are styled by pagecat itself.
   const STYLED = ".katex, .shiki";
 
   function dropStyles(content: DocumentFragment): void {
@@ -160,7 +147,6 @@ export function startDocument(config: DocumentConfig): void {
 
   const named = new WeakSet<Element>();
 
-  // The ids are left out of the keys, since a heading added above can change the number at the end of one.
   function nameHeadings(): void {
     const count = new Map<string, number>();
     for (const heading of article.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
@@ -182,13 +168,9 @@ export function startDocument(config: DocumentConfig): void {
     }
   }
 
-  // White space between blocks keeps inline ones apart, and is no block itself.
   const isBlock = (node: Node) =>
     node.nodeType === Node.ELEMENT_NODE || (node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "");
 
-  // A block whose content changed is made anew. Where new blocks take the places of as many old
-  // ones between the same kept blocks, each is taken for the one it replaces, and the reader's
-  // state in it carries over: what was opened stays open, and what was scrolled sideways stays there.
   function counterparts(old: Node[], blocks: Node[], kept: Set<Node>): [Node, Node][] {
     const runs = (list: Node[]) => {
       const byAnchor = new Map<Node | null, Node[]>();
@@ -237,8 +219,6 @@ export function startDocument(config: DocumentConfig): void {
       return images.map(({ url }) => url.href);
     },
     show(versions) {
-      // A document reuses an image it has loaded by URL, so the URL carries the version of the file:
-      // a file changed on disk is loaded anew, and an unchanged one is not.
       images.forEach(({ element, url }, i) => {
         url.searchParams.set("pagecat", versions[i]!);
         element.setAttribute("src", url.href);

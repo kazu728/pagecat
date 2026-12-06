@@ -18,12 +18,10 @@ export type DialogType = Protocol.Page.DialogType;
 const ACCEPTED_DIALOGS: ReadonlySet<DialogType> = new Set(["alert", "beforeunload"]);
 
 export interface PageEvents {
-  /** Chrome holds back the next frame until the returned promise settles. */
   frame(pngBase64: string): Promise<void>;
   blocked(url: string): void;
   navigated(url: string): void;
   dialog(type: DialogType, message: string): void;
-  /** Whether the page keeps the end of the file in view as it grows. */
   following(on: boolean): void;
 }
 
@@ -37,13 +35,10 @@ export function filePath(url: string): string | null {
   }
 }
 
-/** A page served in place of the file it opens, which then stays the only file it shows. */
 export interface Shell {
   html: string;
   contentSecurityPolicy: string;
-  /** The function the page calls with whether it keeps the end of the file in view. */
   followingBinding: string;
-  /** Puts the file as it now is into the page, and says whether that changed the page. */
   fill(page: BrowserPage): Promise<boolean>;
 }
 
@@ -58,11 +53,6 @@ function fulfillment({ html, contentSecurityPolicy }: Shell): Omit<Protocol.Fetc
   };
 }
 
-/**
- * Keeps the page on the URLs it may show. Navigations of the main frame elsewhere are aborted, which
- * leaves the page as it was. A new window is closed at once; one for a URL the page may show opens in
- * this page instead. Frames inside the page load what they like.
- */
 async function guardNavigation(
   page: BrowserPage,
   session: CDPSession,
@@ -148,7 +138,6 @@ export class Page {
     });
   }
 
-  /** `browserPage` is the page Chrome has just been launched with. */
   static async open(
     browserPage: BrowserPage,
     path: string,
@@ -166,8 +155,6 @@ export class Page {
     browserPage.on("dialog", (dialog) => closeDialog(dialog, events));
     await session.send("Page.enable");
     const shows = shell ? (url: string) => filePath(url) === path : isFile;
-    // Once a new window has been opened, Chrome sends frames of the headless window's own size
-    // instead of the viewport's, until the viewport is set again.
     await guardNavigation(browserPage, session, shows, shell, (url) => events.blocked(url), () => void page.refresh().catch(() => {}));
     session.on("Runtime.bindingCalled", ({ name }) => {
       if (name === THEME_KEY_BINDING) page.setTheme(page.theme === "light" ? "dark" : "light").catch(() => {});
@@ -210,7 +197,6 @@ export class Page {
     this.screencast.expectFrame();
   }
 
-  /** Shows the file as it now is. */
   reload(): Promise<void> {
     return this.shell ? this.fill(this.shell) : this.reloadDocument();
   }
@@ -219,7 +205,6 @@ export class Page {
     if (await shell.fill(this.page)) this.screencast.expectFrame();
   }
 
-  /** The position is read once and kept until the reader moves the page: a page still coming back would read short of it. */
   private async reloadDocument(): Promise<void> {
     const path = new URL(this.document).pathname;
     let kept = this.kept;
@@ -239,7 +224,6 @@ export class Page {
 
   private async setViewport(): Promise<void> {
     const { widthCss, heightCss } = this.geometry;
-    // 0 keeps the scale Chrome was launched with.
     await this.page.setViewport({ width: widthCss, height: heightCss, deviceScaleFactor: 0 });
   }
 

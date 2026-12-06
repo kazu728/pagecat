@@ -26,7 +26,6 @@ function fenceLanguage(token: Token): string {
   return token.info.trim().split(/\s+/g)[0]!;
 }
 
-/** As GitHub does; a style attribute would go with the file's own. */
 function alignCellsByAttribute(md: MarkdownIt): void {
   md.core.ruler.push("align_cells", ({ tokens }) => {
     for (const token of tokens) {
