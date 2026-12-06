@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
 import { fakePng } from "../support/fake-png.ts";
+import { encodePng } from "../support/png.ts";
 import { FakeTerminal } from "../support/fake-terminal.ts";
-import { resolveFrameGeometry, type FrameGeometry, type ScreenSize } from "../../src/geometry.ts";
+import { HERDR_FILE_TRANSFER_BYTES, resolveFrameGeometry, type FrameGeometry, type ScreenSize } from "../../src/geometry.ts";
 import type { KeyEvent, MouseEvent } from "../../src/input.ts";
 import type { PageEvents } from "../../src/page.ts";
-import { Terminal } from "../../src/terminal.ts";
+import { frameEscape, marginsEscape, Terminal } from "../../src/terminal.ts";
+import type { Rgb } from "../../src/png.ts";
 import { FrameGate, Viewer, type ViewedPage } from "../../src/viewer.ts";
 
 const ESC = "\x1b";
@@ -51,11 +53,20 @@ class Deferred<T> {
   });
 }
 
+async function until(check: () => boolean): Promise<void> {
+  const end = performance.now() + 5000;
+  while (!check()) {
+    if (performance.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 function setup({
   screen = { cols: 104, rows: 33 } as ScreenSize,
   path = PATH,
   quitKeys = "\x03",
-}: { screen?: ScreenSize; path?: string; quitKeys?: string } = {}) {
+  frameBytes = null,
+}: { screen?: ScreenSize; path?: string; quitKeys?: string; frameBytes?: number | null } = {}) {
   const state = { screen, shuttingDown: false };
   const writes: string[] = [];
   const frames: string[] = [];
@@ -75,7 +86,7 @@ function setup({
     },
     cell: CELL,
     path,
-    frameBytes: null,
+    frameBytes,
     open: (geometry, e) => {
       openedAt = geometry;
       events = e;
@@ -231,6 +242,81 @@ describe("Viewer", () => {
     await t.settle();
     assert.deepEqual(t.resizes, []);
     assert.ok(t.writes.at(-1)!.startsWith(`${ESC}[33;1H${ESC}[J${ESC}[34;1H${ESC}[7mpage.html`));
+  });
+
+  const WHITE: Rgb = [255, 255, 255];
+  const DARK: Rgb = [13, 17, 23];
+  const FULL_SCREEN = { screen: { cols: 209, rows: 65 }, frameBytes: HERDR_FILE_TRANSFER_BYTES };
+  const margins = (cols: number, background: Rgb) =>
+    marginsEscape(resolveFrameGeometry({ cols, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES), background);
+
+  const solid = ({ widthPx, heightPx }: FrameGeometry, color: Rgb) => encodePng(widthPx, heightPx, () => color);
+
+  test("a frame comes with margins in the color of its left edge, or the one before if that cannot be read", async () => {
+    const t = setup(FULL_SCREEN);
+    const { widthPx, heightPx } = t.openedAt();
+    await t.events().frame(fakePng(widthPx, heightPx, "a"));
+    assert.ok(!t.frames.at(-1)!.includes(`${ESC}[48;2;`));
+    await t.events().frame(solid(t.openedAt(), WHITE));
+    assert.ok(t.frames.at(-1)!.includes(margins(209, WHITE)));
+    await t.events().frame(solid(t.openedAt(), DARK));
+    assert.ok(t.frames.at(-1)!.includes(margins(209, DARK)));
+    await t.events().frame(fakePng(widthPx, heightPx, "c"));
+    assert.ok(t.frames.at(-1)!.includes(margins(209, DARK)));
+  });
+
+  test("frames are drawn in the order they come, however long their colors take to read", async () => {
+    const t = setup(FULL_SCREEN);
+    const g = t.openedAt();
+    const noisy = encodePng(g.widthPx, g.heightPx, (x, y) => [(x * 7919 + y * 104729) & 0xff, (x * y) & 0xff, (x ^ y) & 0xff]);
+    const plain = solid(g, DARK);
+    await Promise.all([t.events().frame(noisy), t.events().frame(plain)]);
+    assert.deepEqual(t.frames.map((frame) => frame === frameEscape(plain, g, DARK)), [false, true]);
+  });
+
+  test("a resize that keeps the image's size and place repaints the margins, without drawing it again", async () => {
+    const t = setup(FULL_SCREEN);
+    t.opened.resolve(t.page);
+    await t.events().frame(solid(t.openedAt(), DARK));
+    t.resize({ cols: 210, rows: 65 });
+    await t.settle();
+    assert.ok(t.writes.at(-1)!.includes(margins(210, DARK)));
+    assert.deepEqual([t.frames.length, t.resizes.length], [1, 0]);
+  });
+
+  test("a resize that only moves the image draws the last frame in its new place, without the page", async () => {
+    const t = setup(FULL_SCREEN);
+    t.opened.resolve(t.page);
+    const dark = solid(t.openedAt(), DARK);
+    await t.events().frame(dark);
+    t.resize({ cols: 211, rows: 65 });
+    await until(() => t.frames.length === 2);
+    assert.ok(!t.writes.at(-1)!.includes(`${ESC}[2J`));
+    assert.equal(t.resizes.length, 0);
+    const moved = resolveFrameGeometry({ cols: 211, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES);
+    assert.equal(t.frames.at(-1), frameEscape(dark, moved, DARK));
+  });
+
+  test("a resize that leaves margins where there were none draws the last frame again with their color", async () => {
+    const t = setup();
+    t.opened.resolve(t.page);
+    const dark = solid(t.openedAt(), DARK);
+    await t.events().frame(dark);
+    assert.ok(!t.frames.at(-1)!.includes(`${ESC}[48;2;`));
+    t.resize({ cols: 104, rows: 34 });
+    await until(() => t.frames.length === 2);
+    assert.equal(t.resizes.length, 0);
+    assert.equal(t.frames.at(-1), frameEscape(dark, resolveFrameGeometry({ cols: 104, rows: 34 }, CELL, 2, null), DARK));
+  });
+
+  test("a resize that changes the image's size clears it and asks the page for a frame of the new size", async () => {
+    const t = setup(FULL_SCREEN);
+    t.opened.resolve(t.page);
+    await t.events().frame(solid(t.openedAt(), DARK));
+    t.resize({ cols: 209, rows: 67 });
+    await t.settle();
+    assert.ok(t.writes.at(-1)!.startsWith(`${ESC}[2J`));
+    assert.equal(t.resizes.length, 1);
   });
 
   test("keys and clicks go to the page once it is open, the click in CSS px", async () => {

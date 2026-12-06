@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import { FakeTerminal } from "../support/fake-terminal.ts";
-import { resolveFrameGeometry } from "../../src/geometry.ts";
+import { HERDR_FILE_TRANSFER_BYTES, resolveFrameGeometry } from "../../src/geometry.ts";
 import { keyEvents, Mouse, parseMouse, type KeyEvent, type MouseEvent, type MouseReport } from "../../src/input.ts";
 import { Terminal, type Input } from "../../src/terminal.ts";
 
@@ -156,7 +156,7 @@ describe("Mouse", () => {
     ]);
   });
 
-  test("reports outside the image, the status line included, do not reach the page", () => {
+  test("reports on the status line, and presses and plain moves outside the image, do not reach the page", () => {
     const statusRow = (G.screen.rows - 1) * CELL.cellHpx;
     report({ kind: "press", button: "left", x: 10, y: statusRow });
     report({ kind: "release", button: "left", x: 10, y: statusRow });
@@ -169,6 +169,91 @@ describe("Mouse", () => {
     move(G.widthPx - 1, G.heightPx - 1);
     mock.timers.tick(16);
     assert.deepEqual(sent.at(-1), { type: "mouseMoved", x: 727.5, y: 495.5, button: "none", buttons: 0 });
+  });
+});
+
+describe("Mouse beside an image narrower than the pane", () => {
+  const WIDE = resolveFrameGeometry({ cols: 209, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES);
+  const LEFT = WIDE.left * CELL.cellWpx;
+  const RIGHT = LEFT + WIDE.widthPx;
+  const FIRST = 0;
+  const LAST = (WIDE.widthPx - 1) / 2;
+  let sent: MouseEvent[];
+  let mouse: Mouse;
+  const report = (r: MouseReport) => mouse.report(r, WIDE);
+
+  beforeEach(() => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    sent = [];
+    mouse = new Mouse((e) => void sent.push(e));
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+  });
+
+  test("positions are counted from the image's left edge", () => {
+    report({ kind: "press", button: "left", x: LEFT, y: 0 });
+    report({ kind: "release", button: "left", x: RIGHT - 1, y: 0 });
+    assert.deepEqual(sent.map((e) => e.x), [FIRST, LAST, LAST]);
+  });
+
+  test("presses and moves there do not reach the page", () => {
+    for (const x of [LEFT - 1, RIGHT]) {
+      report({ kind: "move", button: null, x, y: 10 });
+      report({ kind: "press", button: "left", x, y: 10 });
+      report({ kind: "release", button: "left", x, y: 10 });
+    }
+    mock.timers.tick(16);
+    assert.deepEqual(sent, []);
+  });
+
+  test("the wheel scrolls the page from its nearest edge", () => {
+    for (const [x, edge] of [[0, FIRST], [LEFT - 1, FIRST], [RIGHT, LAST]] as const) {
+      report({ kind: "wheel", dx: 0, dy: 1, x, y: 10 });
+      mock.timers.tick(16);
+      assert.deepEqual(sent.at(-1), { type: "mouseWheel", x: edge, y: 5, deltaX: 0, deltaY: 15.5 });
+    }
+  });
+
+  test("a drag goes on along the nearest edge and is released there", () => {
+    for (const [x, edge] of [[LEFT - 1, FIRST], [RIGHT, LAST]] as const) {
+      sent = [];
+      report({ kind: "press", button: "left", x: LEFT + 100, y: 10 });
+      report({ kind: "move", button: "left", x, y: 20 });
+      report({ kind: "press", button: "right", x, y: 20 });
+      report({ kind: "release", button: "left", x, y: 30 });
+      assert.deepEqual(sent.map((e) => [e.type, e.x, e.y]), [
+        ["mousePressed", 50, 5],
+        ["mouseMoved", edge, 15],
+        ["mouseReleased", edge, 15],
+      ]);
+    }
+  });
+
+  test("below the image, above the status line, the wheel and a drag reach the bottom edge, and nothing else", () => {
+    const tall = resolveFrameGeometry({ cols: 104, rows: 34 }, CELL, 2, null);
+    const below = tall.heightPx;
+    const status = (tall.screen.rows - 1) * CELL.cellHpx;
+    const bottom = (tall.heightPx - 1) / 2;
+    assert.ok(below < status);
+    const at = (r: MouseReport) => mouse.report(r, tall);
+    at({ kind: "press", button: "left", x: 100, y: below });
+    at({ kind: "move", button: null, x: 100, y: below });
+    at({ kind: "wheel", dx: 0, dy: 1, x: 100, y: status });
+    mock.timers.tick(16);
+    assert.deepEqual(sent, []);
+    at({ kind: "wheel", dx: 0, dy: 1, x: 100, y: below });
+    mock.timers.tick(16);
+    assert.deepEqual(sent.at(-1), { type: "mouseWheel", x: 50, y: bottom, deltaX: 0, deltaY: 15.5 });
+    sent = [];
+    at({ kind: "press", button: "left", x: 100, y: 10 });
+    at({ kind: "release", button: "left", x: 100, y: below });
+    assert.deepEqual(sent.map((e) => [e.type, e.y]), [
+      ["mousePressed", 5],
+      ["mouseMoved", bottom],
+      ["mouseReleased", bottom],
+    ]);
   });
 });
 

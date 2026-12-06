@@ -1,9 +1,10 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { CDPSession, Dialog, Page as BrowserPage, Protocol } from "puppeteer-core";
-import { pngFits, type FrameGeometry } from "./geometry.ts";
+import type { FrameGeometry } from "./geometry.ts";
 import { retryThroughHandover } from "./handover.ts";
 import type { KeyEvent, MouseEvent } from "./input.ts";
 import { restoreScroll, stepSelectByArrows, stopBounce, takeThemeKey } from "./page-scripts.ts";
+import { pngFits } from "./png.ts";
 import { Screencast } from "./screencast.ts";
 
 const WORLD = "pagecat";

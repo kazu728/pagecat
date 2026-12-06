@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { detectFileTransferBytes, HERDR_FILE_TRANSFER_BYTES, pageScale, resolveFrameGeometry } from "../../src/geometry.ts";
+import { detectFileTransferBytes, hasMargins, HERDR_FILE_TRANSFER_BYTES, pageScale, resolveFrameGeometry, sameImage } from "../../src/geometry.ts";
 
 describe("pageScale", () => {
   test("follows the cell's height in half steps, and never shrinks the page below one image px per CSS px", () => {
@@ -15,6 +15,7 @@ describe("resolveFrameGeometry", () => {
       screen: { cols: 104, rows: 33 },
       cell: { cellWpx: 14, cellHpx: 31 },
       scale: 2,
+      left: 0,
       cols: 104,
       rows: 32,
       widthPx: 1456,
@@ -74,10 +75,28 @@ describe("resolveFrameGeometry", () => {
   test("inside Herdr a wide pane is narrowed until a decoded frame fits the file transfer", () => {
     const cell = { cellWpx: 14, cellHpx: 31 };
     const g = resolveFrameGeometry({ cols: 400, rows: 80 }, cell, 2, HERDR_FILE_TRANSFER_BYTES);
-    assert.deepEqual([g.cols, g.rows], [123, 78]);
+    assert.deepEqual([g.left, g.cols, g.rows], [138, 123, 78]);
     assert.ok(g.widthPx * g.heightPx * 4 <= HERDR_FILE_TRANSFER_BYTES);
     assert.ok((g.widthPx + cell.cellWpx) * g.heightPx * 4 > HERDR_FILE_TRANSFER_BYTES);
     assert.equal(resolveFrameGeometry({ cols: 400, rows: 80 }, cell, 2, null).cols, 400);
+  });
+
+  test("the pane measured on 2026-12-03: a full screen pane is narrowed, and the image is in its middle", () => {
+    const pane = (cols: number) => resolveFrameGeometry({ cols, rows: 65 }, { cellWpx: 14, cellHpx: 31 }, 2, HERDR_FILE_TRANSFER_BYTES);
+    const g = pane(209);
+    assert.deepEqual([g.left, g.cols, g.screen.cols - g.left - g.cols], [29, 151, 29]);
+    assert.deepEqual([sameImage(g, pane(211)), pane(211).left], [true, 30]);
+  });
+
+  test("margins are any cells, above the status line, that the image leaves", () => {
+    const cell = { cellWpx: 14, cellHpx: 31 };
+    assert.equal(hasMargins(resolveFrameGeometry({ cols: 104, rows: 33 }, cell, 2, null)), false);
+    assert.equal(hasMargins(resolveFrameGeometry({ cols: 209, rows: 65 }, cell, 2, HERDR_FILE_TRANSFER_BYTES)), true);
+    assert.equal(hasMargins(resolveFrameGeometry({ cols: 104, rows: 34 }, cell, 2, null)), true);
+  });
+
+  test("a pane too narrow for one whole step starts at its left edge", () => {
+    assert.equal(resolveFrameGeometry({ cols: 1, rows: 33 }, { cellWpx: 7, cellHpx: 16 }, 2, null).left, 0);
   });
 
   test("a frame of exactly 16MiB still fits", () => {

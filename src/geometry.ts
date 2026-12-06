@@ -9,22 +9,20 @@ export interface ScreenSize {
 }
 
 const RGBA_BYTES = 4;
-const STATUS_ROWS = 1;
+export const STATUS_ROWS = 1;
 const CSS_PX_PER_CELL_HEIGHT = 16;
 const SCALE_STEPS = 2;
-const PNG_IHDR_BASE64_CHARS = 32;
-const PNG_IHDR_WIDTH_OFFSET = 16;
-const PNG_IHDR_HEIGHT_OFFSET = 20;
 
 /**
- * The page is shown as one image spanning `cols` x `rows` cells from the top left. The image is
- * exactly that many cells, since Herdr places images by cell count and the terminal would
+ * The page is shown as one image spanning `cols` x `rows` cells from the top, `left` cells in. The
+ * image is exactly that many cells, since Herdr places images by cell count and the terminal would
  * otherwise rescale it, and it is a whole number of CSS px at `scale`.
  */
 export interface FrameGeometry {
   readonly screen: ScreenSize;
   readonly cell: CellSize;
   readonly scale: number;
+  readonly left: number;
   readonly cols: number;
   readonly rows: number;
   readonly widthPx: number;
@@ -66,6 +64,7 @@ export function resolveFrameGeometry(
     screen,
     cell,
     scale,
+    left: Math.max(0, Math.floor((screen.cols - cols) / 2)),
     cols,
     rows,
     widthPx,
@@ -75,13 +74,12 @@ export function resolveFrameGeometry(
   };
 }
 
-export function pngFits(pngBase64: string, geometry: FrameGeometry): boolean {
-  const head = Buffer.from(pngBase64.slice(0, PNG_IHDR_BASE64_CHARS), "base64");
-  return head.readUInt32BE(PNG_IHDR_WIDTH_OFFSET) === geometry.widthPx && head.readUInt32BE(PNG_IHDR_HEIGHT_OFFSET) === geometry.heightPx;
-}
-
 export function sameImage(a: FrameGeometry, b: FrameGeometry): boolean {
   return a.cols === b.cols && a.rows === b.rows && a.widthPx === b.widthPx && a.heightPx === b.heightPx;
+}
+
+export function hasMargins({ screen, left, cols, rows }: FrameGeometry): boolean {
+  return left > 0 || left + cols < screen.cols || rows < screen.rows - STATUS_ROWS;
 }
 
 /** Herdr hands a local terminal an image through a file only up to this size, decoded to RGBA. */

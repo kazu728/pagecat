@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, mock, test } from "node:test";
 import { FakeTerminal } from "../support/fake-terminal.ts";
-import { resolveFrameGeometry } from "../../src/geometry.ts";
-import { frameEscape, resizeEscape, sanitizeTerminalBlock, statusEscape, Terminal, type Input } from "../../src/terminal.ts";
+import { HERDR_FILE_TRANSFER_BYTES, resolveFrameGeometry } from "../../src/geometry.ts";
+import { frameEscape, marginsEscape, resizeEscape, sanitizeTerminalBlock, statusEscape, Terminal, type Input } from "../../src/terminal.ts";
+import type { Rgb } from "../../src/png.ts";
 
 const ESC = "\x1b";
 
 const CELL = { cellWpx: 14, cellHpx: 31 };
 const G = resolveFrameGeometry({ cols: 104, rows: 33 }, CELL, 2, null);
+const WIDE = resolveFrameGeometry({ cols: 209, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES);
+const BACKGROUND: Rgb = [13, 17, 23];
 const SMALLER = resolveFrameGeometry({ cols: 80, rows: 25 }, CELL, 2, null);
 
 describe("Terminal", () => {
@@ -168,7 +171,7 @@ function commands(escape: string): { keys: Record<string, string>; payload: stri
 describe("frameEscape", () => {
   test("splits a PNG into chunks the terminal reassembles into one fixed image, shown without moving the cursor", () => {
     const png = "A".repeat(PROTOCOL_CHUNK_LIMIT * 2) + "B".repeat(10);
-    const chunks = commands(frameEscape(png));
+    const chunks = commands(frameEscape(png, G, null));
     assert.equal(chunks.map((c) => c.payload).join(""), png);
     assert.equal(chunks.every((c) => c.payload.length <= PROTOCOL_CHUNK_LIMIT), true);
     assert.deepEqual(chunks.map((c) => c.keys), [
@@ -178,10 +181,40 @@ describe("frameEscape", () => {
     ]);
   });
 
-  test("draws at the top left, in one synchronized update", () => {
-    const frame = frameEscape("Zm9v");
-    assert.ok(frame.startsWith(`${ESC}[?2026h${ESC}[H${ESC}_G`));
+  test("draws at the top, in one synchronized update", () => {
+    const frame = frameEscape("Zm9v", G, null);
+    assert.ok(frame.startsWith(`${ESC}[?2026h${ESC}[1;1H${ESC}_G`));
     assert.ok(frame.endsWith(`m=0;Zm9v${ESC}\\${ESC}[?2026l`));
+  });
+
+  test("paints the margins in the same update, then draws between them", () => {
+    const frame = frameEscape("Zm9v", WIDE, BACKGROUND);
+    assert.ok(frame.startsWith(`${ESC}[?2026h${marginsEscape(WIDE, BACKGROUND)}${ESC}[1;30H${ESC}_G`));
+  });
+});
+
+function painted(escape: string, { cols, rows }: { cols: number; rows: number }): string[] {
+  const picture = Array.from({ length: rows }, () => Array<string>(cols).fill("."));
+  for (const [, row, col, blank] of escape.matchAll(/\x1b\[(\d+);(\d+)H( +)/g)) picture[Number(row) - 1]!.fill("#", Number(col) - 1, Number(col) - 1 + blank!.length);
+  return picture.map((line) => line.join(""));
+}
+
+describe("marginsEscape", () => {
+  test("paints the cells beside and below the image, and neither the image nor the status line", () => {
+    const screen = { cols: 9, rows: 4 };
+    const g = resolveFrameGeometry(screen, CELL, 2, 4 * (4 * 14) * (2 * 31));
+    assert.deepEqual(painted(marginsEscape(g, BACKGROUND), screen), ["##....###", "##....###", "#########", "........."]);
+  });
+
+  test("has the color of the page and leaves the terminal's own color behind", () => {
+    const escape = marginsEscape(WIDE, BACKGROUND);
+    assert.ok(escape.startsWith(`${ESC}[48;2;13;17;23m`));
+    assert.ok(escape.endsWith(`${ESC}[0m`));
+  });
+
+  test("is empty when the image fills the pane, or when there is no color", () => {
+    assert.equal(marginsEscape(G, BACKGROUND), "");
+    assert.equal(marginsEscape(WIDE, null), "");
   });
 });
 
@@ -200,7 +233,8 @@ describe("statusEscape", () => {
 
 describe("resizeEscape", () => {
   test("keeps the image when its size holds, clearing only below it; otherwise clears it too", () => {
-    assert.equal(resizeEscape(G, true), `${ESC}[33;1H${ESC}[J`);
-    assert.equal(resizeEscape(G, false), `${ESC}[2J`);
+    assert.equal(resizeEscape(G, true, null), `${ESC}[33;1H${ESC}[J`);
+    assert.equal(resizeEscape(WIDE, true, BACKGROUND), `${ESC}[65;1H${ESC}[J${marginsEscape(WIDE, BACKGROUND)}`);
+    assert.equal(resizeEscape(WIDE, false, BACKGROUND), `${ESC}[2J`);
   });
 });
