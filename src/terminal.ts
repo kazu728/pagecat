@@ -1,5 +1,6 @@
 import stringWidth from "string-width";
 import type { CellSize, FrameGeometry, ScreenSize } from "./geometry.ts";
+import type { Rgb } from "./png.ts";
 
 const ESC = "\x1b";
 const ALT_ENTER = `${ESC}[?1049h`;
@@ -8,7 +9,6 @@ const setMode = (mode: number) => `${ESC}[?${mode}h`;
 const resetMode = (mode: number) => `${ESC}[?${mode}l`;
 const HIDE_CURSOR = `${ESC}[?25l`;
 const SHOW_CURSOR = `${ESC}[?25h`;
-const HOME = `${ESC}[H`;
 // Unlike CSI J, CSI 2J also deletes the kitty images.
 const CLEAR_SCREEN = `${ESC}[2J`;
 const ERASE_BELOW = `${ESC}[J`;
@@ -103,15 +103,33 @@ function truncateToDisplayWidth(
   return { text: truncatedText, displayWidth };
 }
 
-/** Replaces the one image shown, at the top left, without moving the cursor. Nothing reads the replies, so q=2. */
-export function frameEscape(pngBase64: string): string {
+function blankCells(row: number, col: number, width: number): string {
+  return width > 0 ? cursorTo(row, col) + " ".repeat(width) : "";
+}
+
+export function marginsEscape({ screen, left, cols, rows }: FrameGeometry, background: Rgb | null): string {
+  if (!background) return "";
+  const [red, green, blue] = background;
+  const right = left + cols;
+  let cells = "";
+  for (let row = 1; row < screen.rows; row++) {
+    cells +=
+      row <= rows
+        ? blankCells(row, 1, left) + blankCells(row, right + 1, screen.cols - right)
+        : blankCells(row, 1, screen.cols);
+  }
+  return cells && `${ESC}[48;2;${red};${green};${blue}m${cells}${ESC}[0m`;
+}
+
+/** Replaces the one image shown without moving the cursor. Nothing reads the replies, so q=2. */
+export function frameEscape(pngBase64: string, geometry: FrameGeometry, background: Rgb | null): string {
   let transfer = "";
   for (let i = 0; i < pngBase64.length; i += MAX_PAYLOAD_CHUNK_SIZE) {
     const more = i + MAX_PAYLOAD_CHUNK_SIZE < pngBase64.length ? 1 : 0;
     const keys = i === 0 ? `a=T,f=100,t=d,i=${IMAGE_ID},p=${PLACEMENT_ID},C=1,q=2,m=${more}` : `m=${more}`;
     transfer += `${APC_START}${keys};${pngBase64.slice(i, i + MAX_PAYLOAD_CHUNK_SIZE)}${APC_END}`;
   }
-  return SYNC_START + HOME + transfer + SYNC_END;
+  return SYNC_START + marginsEscape(geometry, background) + cursorTo(1, geometry.left + 1) + transfer + SYNC_END;
 }
 
 export function statusEscape({ screen }: FrameGeometry, left: string, right: string): string {
@@ -124,8 +142,9 @@ export function statusEscape({ screen }: FrameGeometry, left: string, right: str
   return `${cursorTo(screen.rows, 1)}${ESC}[7m${line}${ESC}[0m`;
 }
 
-export function resizeEscape(geometry: FrameGeometry, imageKept: boolean): string {
-  return imageKept ? cursorTo(geometry.rows + 1, 1) + ERASE_BELOW : CLEAR_SCREEN;
+export function resizeEscape(geometry: FrameGeometry, imageKept: boolean, background: Rgb | null): string {
+  if (!imageKept) return CLEAR_SCREEN;
+  return cursorTo(geometry.rows + 1, 1) + ERASE_BELOW + marginsEscape(geometry, background);
 }
 
 export class Terminal {

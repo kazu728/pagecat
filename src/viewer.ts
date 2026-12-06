@@ -1,7 +1,8 @@
 import { basename, dirname, relative } from "node:path";
-import { pageScale, pngFits, resolveFrameGeometry, sameImage, type CellSize, type FrameGeometry } from "./geometry.ts";
+import { hasMargins, pageScale, resolveFrameGeometry, sameImage, type CellSize, type FrameGeometry } from "./geometry.ts";
 import { keyEvents, Mouse, parseMouse } from "./input.ts";
 import { filePath, type DialogType, type Page, type PageEvents } from "./page.ts";
+import { leftEdgeColor, pngFits, type Rgb } from "./png.ts";
 import { frameEscape, resizeEscape, statusEscape, type Input, type Terminal } from "./terminal.ts";
 
 const KEY_NAMES: Record<string, string> = { "\x03": "Ctrl-C" };
@@ -38,6 +39,10 @@ export class FrameGate {
     this.last = pngBase64;
     return true;
   }
+
+  get shown(): string | null {
+    return this.last;
+  }
 }
 
 export type ViewedPage = Pick<Page, "resize" | "mouse" | "key" | "reload">;
@@ -62,10 +67,12 @@ export class Viewer {
   private ready: ViewedPage | null = null;
   private readonly mouse = new Mouse((event) => void this.ready?.mouse(event));
   private pageWork: Promise<void> = Promise.resolve();
+  private drawing: Promise<void> = Promise.resolve();
   private resizePending = false;
   private reloadPending = false;
   private document: string;
   private showsWatchedFile = true;
+  private background: Rgb | null = null;
   private following = false;
   private notice = "";
 
@@ -106,8 +113,13 @@ export class Viewer {
     this.geometry = this.measure(cell);
     const kept = sameImage(previous, this.geometry);
     if (!kept) this.gate.expect(this.geometry);
-    this.write(resizeEscape(this.geometry, kept) + this.status());
-    if (kept) return;
+    this.write(resizeEscape(this.geometry, kept, this.background) + this.status());
+    if (kept) {
+      const shown = this.gate.shown;
+      const redraw = previous.left !== this.geometry.left || (this.background === null && hasMargins(this.geometry));
+      if (shown && redraw) this.draw(shown, () => true).catch((e) => this.deps.fail(e));
+      return;
+    }
     this.resizePending = true;
     this.enqueue(async (page) => {
       if (!this.resizePending) return;
@@ -135,9 +147,19 @@ export class Viewer {
     });
   }
 
-  private async show(pngBase64: string): Promise<void> {
-    if (this.deps.isShuttingDown() || !this.gate.accept(pngBase64)) return;
-    await this.deps.terminal.writeAndWait(frameEscape(pngBase64));
+  private show(pngBase64: string): Promise<void> {
+    return this.draw(pngBase64, () => this.gate.accept(pngBase64));
+  }
+
+  private draw(pngBase64: string, accept: () => boolean): Promise<void> {
+    const drawn = this.drawing.then(async () => {
+      if (this.deps.isShuttingDown() || !accept()) return;
+      this.background = hasMargins(this.geometry) ? ((await leftEdgeColor(pngBase64)) ?? this.background) : null;
+      if (this.deps.isShuttingDown() || !pngFits(pngBase64, this.geometry)) return;
+      await this.deps.terminal.writeAndWait(frameEscape(pngBase64, this.geometry, this.background));
+    });
+    this.drawing = drawn.catch(() => {});
+    return drawn;
   }
 
   private navigated(url: string): void {

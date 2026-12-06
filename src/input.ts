@@ -1,5 +1,5 @@
 import type { Protocol } from "puppeteer-core";
-import type { FrameGeometry } from "./geometry.ts";
+import { STATUS_ROWS, type FrameGeometry } from "./geometry.ts";
 import type { Input } from "./terminal.ts";
 
 export type MouseEvent = Protocol.Input.DispatchMouseEventRequest;
@@ -51,8 +51,9 @@ function firstButton(buttons: number): Button | "none" {
 }
 
 /**
- * Reports outside the image, the status line among them, are not the page's. Moves and wheel turns
- * are sent at most once per batch, since a trackpad reports hundreds of them for one gesture.
+ * Reports on the status line are not the page's, and of those elsewhere outside the image, only a
+ * wheel turn or a drag is, taken to the image's nearest edge. Moves and wheel turns are sent at most
+ * once per batch, since a trackpad reports hundreds of them for one gesture.
  */
 export class Mouse {
   private readonly dispatch: (event: MouseEvent) => void;
@@ -66,17 +67,21 @@ export class Mouse {
   }
 
   report(report: MouseReport, geometry: FrameGeometry): void {
-    if (report.x >= geometry.widthPx || report.y >= geometry.heightPx) return;
-    const x = report.x / geometry.scale;
-    const y = report.y / geometry.scale;
+    const { screen, left, cell, widthPx, heightPx, scale } = geometry;
+    if (report.y >= (screen.rows - STATUS_ROWS) * cell.cellHpx) return;
+    const imageX = report.x - left * cell.cellWpx;
+    const outside = imageX < 0 || imageX >= widthPx || report.y >= heightPx;
+    const reachesEdge = report.kind === "wheel" || (report.kind !== "press" && this.buttons !== 0);
+    if (outside && !reachesEdge) return;
+    const x = Math.min(Math.max(imageX, 0), widthPx - 1) / scale;
+    const y = Math.min(report.y, heightPx - 1) / scale;
     switch (report.kind) {
       case "wheel": {
-        const { cellWpx, cellHpx } = geometry.cell;
         this.wheel = {
           x,
           y,
-          deltaX: this.wheel.deltaX + (report.dx * cellWpx) / geometry.scale,
-          deltaY: this.wheel.deltaY + (report.dy * cellHpx) / geometry.scale,
+          deltaX: this.wheel.deltaX + (report.dx * cell.cellWpx) / scale,
+          deltaY: this.wheel.deltaY + (report.dy * cell.cellHpx) / scale,
         };
         return this.schedule();
       }

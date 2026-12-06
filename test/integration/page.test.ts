@@ -10,6 +10,7 @@ import { FakeTerminal } from "../support/fake-terminal.ts";
 import { HERDR_FILE_TRANSFER_BYTES, resolveFrameGeometry, type FrameGeometry } from "../../src/geometry.ts";
 import { keyEvents } from "../../src/input.ts";
 import { Page, type DialogType, type PageEvents } from "../../src/page.ts";
+import { leftEdgeColor, type Rgb } from "../../src/png.ts";
 import { Terminal } from "../../src/terminal.ts";
 import { Viewer } from "../../src/viewer.ts";
 import { watchFile } from "../../src/watch.ts";
@@ -64,8 +65,6 @@ function recorder(): PageEvents & {
   };
   return seen;
 }
-
-type Rgb = readonly [number, number, number];
 
 const BAND_CSS_PX = 100;
 const bandColor = (red: number, band: number): Rgb => [red, band * 5, 0];
@@ -188,6 +187,15 @@ describe("html page", { skip: !exe && "no Chrome" }, () => {
     const wide = resolveFrameGeometry({ cols: 400, rows: 80 }, CELL, SCALE, HERDR_FILE_TRANSFER_BYTES);
     await show(fixture("figure.svg"), wide);
     assert.equal(await browserPage.evaluate(() => document.documentElement.localName), "svg");
+  });
+
+  test("the color of a frame's left edge is read from the PNG Chrome sends, dark and light", async () => {
+    await show(fixture("themed.html"), PANE);
+    for (const [theme, expected] of [["dark", [13, 17, 23]], ["light", [255, 255, 255]]] as const) {
+      await page.setTheme(theme);
+      await sleep(200);
+      assert.deepEqual(await leftEdgeColor(seen.frames.at(-1)!), expected, theme);
+    }
   });
 
   test("links, location changes and new windows that leave file: are stopped and named, and the page stays, in frames of the pane's size", async () => {
