@@ -1,6 +1,6 @@
 {
   "name": "pagecat",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Show Markdown, HTML and SVG files in your terminal; Markdown with math, Mermaid diagrams, and GitHub styling",
   "keywords": [
     "markdown",
