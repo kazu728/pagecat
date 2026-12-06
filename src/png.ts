@@ -1,4 +1,5 @@
-import { createInflate } from "node:zlib";
+import { promisify } from "node:util";
+import { inflate } from "node:zlib";
 import type { FrameGeometry } from "./geometry.ts";
 
 export type Rgb = readonly [red: number, green: number, blue: number];
@@ -8,15 +9,14 @@ const CHUNK_OVERHEAD_BYTES = 12;
 const IHDR_BASE64_CHARS = 32;
 const IHDR_WIDTH_OFFSET = 16;
 const IHDR_HEIGHT_OFFSET = 20;
-const IHDR_BIT_DEPTH_OFFSET = 24;
 const IHDR_COLOR_TYPE_OFFSET = 25;
-const IHDR_INTERLACE_OFFSET = 28;
-const CHANNELS_BY_COLOR_TYPE: Record<number, number> = { 2: 3, 6: 4 };
+const COLOR_TYPE_RGBA = 6;
 const FILTER_UP = 2;
 const FILTER_AVERAGE = 3;
 const FILTER_PAETH = 4;
-const RGB_BYTES = 3;
 const INFLATE_CHUNK_BYTES = 1 << 20;
+
+const inflateAsync = promisify(inflate);
 
 export function pngFits(pngBase64: string, geometry: FrameGeometry): boolean {
   const head = Buffer.from(pngBase64.slice(0, IHDR_BASE64_CHARS), "base64");
@@ -37,37 +37,18 @@ function unfilter(filter: number, raw: number, above: number): number {
   return raw;
 }
 
-export async function leftEdgeColor(pngBase64: string): Promise<Rgb | null> {
-  try {
-    const png = Buffer.from(pngBase64, "base64");
-    const channels = CHANNELS_BY_COLOR_TYPE[png[IHDR_COLOR_TYPE_OFFSET]!];
-    if (!channels || png[IHDR_BIT_DEPTH_OFFSET] !== 8 || png[IHDR_INTERLACE_OFFSET] !== 0) return null;
-    const height = png.readUInt32BE(IHDR_HEIGHT_OFFSET);
-    const stride = 1 + png.readUInt32BE(IHDR_WIDTH_OFFSET) * channels;
-    const counts = new Map<number, number>();
-    const head = Buffer.alloc(1 + RGB_BYTES);
-    const pixel = [0, 0, 0];
-    let y = 0;
-    let filled = 0;
-    let chunkStart = 0;
-    const inflate = createInflate({ chunkSize: INFLATE_CHUNK_BYTES });
-    inflate.end(idat(png));
-    for await (const chunk of inflate as AsyncIterable<Buffer>) {
-      for (let at = y * stride + filled - chunkStart; y < height && at < chunk.length; at = y * stride + filled - chunkStart) {
-        head[filled++] = chunk[at]!;
-        if (filled < head.length) continue;
-        for (let i = 0; i < RGB_BYTES; i++) pixel[i] = unfilter(head[0]!, head[1 + i]!, pixel[i]!);
-        const key = (pixel[0]! << 16) | (pixel[1]! << 8) | pixel[2]!;
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-        y++;
-        filled = 0;
-      }
-      chunkStart += chunk.length;
-    }
-    if (y < height || counts.size === 0) return null;
-    const [key] = [...counts].reduce((most, entry) => (entry[1] > most[1] ? entry : most));
-    return [key >> 16, (key >> 8) & 0xff, key & 0xff];
-  } catch {
-    return null;
+export async function leftEdgeColor(pngBase64: string): Promise<Rgb> {
+  const png = Buffer.from(pngBase64, "base64");
+  const channels = png[IHDR_COLOR_TYPE_OFFSET] === COLOR_TYPE_RGBA ? 4 : 3;
+  const stride = 1 + png.readUInt32BE(IHDR_WIDTH_OFFSET) * channels;
+  const rows = await inflateAsync(idat(png), { chunkSize: INFLATE_CHUNK_BYTES });
+  const counts = new Map<number, number>();
+  let pixel = [0, 0, 0];
+  for (let row = 0; row < rows.length; row += stride) {
+    pixel = pixel.map((above, i) => unfilter(rows[row]!, rows[row + 1 + i]!, above));
+    const key = (pixel[0]! << 16) | (pixel[1]! << 8) | pixel[2]!;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  const [key] = [...counts].reduce((most, entry) => (entry[1] > most[1] ? entry : most));
+  return [key >> 16, (key >> 8) & 0xff, key & 0xff];
 }

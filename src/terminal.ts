@@ -118,7 +118,7 @@ export function marginsEscape({ screen, left, cols, rows }: FrameGeometry, backg
         ? blankCells(row, 1, left) + blankCells(row, right + 1, screen.cols - right)
         : blankCells(row, 1, screen.cols);
   }
-  return cells && `${ESC}[48;2;${red};${green};${blue}m${cells}${ESC}[0m`;
+  return `${ESC}[48;2;${red};${green};${blue}m${cells}${ESC}[0m`;
 }
 
 /** Replaces the one image shown without moving the cursor. Nothing reads the replies, so q=2. */

@@ -153,8 +153,7 @@ export class Viewer {
 
   private draw(pngBase64: string): Promise<void> {
     const drawn = this.drawing.then(async () => {
-      if (this.deps.isShuttingDown()) return;
-      this.background = hasMargins(this.geometry) ? ((await leftEdgeColor(pngBase64)) ?? this.background) : null;
+      this.background = hasMargins(this.geometry) ? await leftEdgeColor(pngBase64) : null;
       if (this.deps.isShuttingDown() || !pngFits(pngBase64, this.geometry)) return;
       await this.deps.terminal.writeAndWait(frameEscape(pngBase64, this.geometry, this.background));
     });

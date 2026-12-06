@@ -252,16 +252,11 @@ describe("Viewer", () => {
 
   const solid = ({ widthPx, heightPx }: FrameGeometry, color: Rgb) => encodePng(widthPx, heightPx, () => color);
 
-  test("a frame comes with margins in the color of its left edge, or the one before if that cannot be read", async () => {
+  test("a frame comes with margins in the color of its left edge", async () => {
     const t = setup(FULL_SCREEN);
-    const { widthPx, heightPx } = t.openedAt();
-    await t.events().frame(fakePng(widthPx, heightPx, "a"));
-    assert.ok(!t.frames.at(-1)!.includes(`${ESC}[48;2;`));
     await t.events().frame(solid(t.openedAt(), WHITE));
     assert.ok(t.frames.at(-1)!.includes(margins(209, WHITE)));
     await t.events().frame(solid(t.openedAt(), DARK));
-    assert.ok(t.frames.at(-1)!.includes(margins(209, DARK)));
-    await t.events().frame(fakePng(widthPx, heightPx, "c"));
     assert.ok(t.frames.at(-1)!.includes(margins(209, DARK)));
   });
 
