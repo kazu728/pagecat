@@ -10,7 +10,6 @@ import { decodePng } from "../support/png.ts";
 
 const exe = await resolveExecutable();
 
-/** The CLI under test: the one in src, or a built one named by PAGECAT_ENTRY. */
 const ENTRY = process.env.PAGECAT_ENTRY ?? join(import.meta.dirname, "../../src/main.ts");
 const TTY = pathToFileURL(join(import.meta.dirname, "../support/tty.ts")).href;
 
@@ -30,7 +29,6 @@ interface PaneOptions {
   graphics?: boolean;
 }
 
-/** pagecat in a process of its own, with this at the other end of its terminal. */
 class Pane {
   readonly child: ChildProcessWithoutNullStreams;
   readonly exited: Promise<number | null>;

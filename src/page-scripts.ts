@@ -1,7 +1,3 @@
-/**
- * Takes the `t` key from the page and reports it through the binding, unless it is being typed into
- * the page. It runs ahead of the page's own scripts, and the focus is the one the key arrives at.
- */
 export function takeThemeKey(binding: string): void {
   let taken = false;
   const take = (event: KeyboardEvent) => {
@@ -50,10 +46,6 @@ export function stepSelectByArrows(): void {
   });
 }
 
-/**
- * A wheel turned past the end leaves Chrome a bounce to play, which moves the page at the next click
- * once a script has scrolled it elsewhere. In a frame this would also keep the wheel from the page around it.
- */
 export function stopBounce(): void {
   if (window !== window.top) return;
   const style = new CSSStyleSheet();

@@ -7,7 +7,6 @@ const CHUNK_OVERHEAD_BYTES = 12;
 export interface Image {
   width: number;
   height: number;
-  /** How many pixels are within `tolerance` of a color on each channel. */
   count(color: Rgb, tolerance?: number): number;
 }
 
@@ -24,7 +23,6 @@ function predicted(pixels: Buffer, filter: number, at: number, x: number, y: num
   return [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]!;
 }
 
-/** Reads the PNGs Chrome makes: 8 bits a channel, RGB or RGBA, not interlaced. */
 export function decodePng(png: Buffer): Image {
   const data: Buffer[] = [];
   for (let at = SIGNATURE_BYTES; at < png.length; at += png.readUInt32BE(at) + CHUNK_OVERHEAD_BYTES) {

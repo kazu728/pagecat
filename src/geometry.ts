@@ -13,11 +13,6 @@ const STATUS_ROWS = 1;
 const CSS_PX_PER_CELL_HEIGHT = 16;
 const SCALE_STEPS = 2;
 
-/**
- * The page is shown as one image spanning `cols` x `rows` cells from the top, `left` cells in. The
- * image is exactly that many cells, since Herdr places images by cell count and the terminal would
- * otherwise rescale it, and it is a whole number of CSS px at `scale`.
- */
 export interface FrameGeometry {
   readonly screen: ScreenSize;
   readonly cell: CellSize;
@@ -39,7 +34,6 @@ export function pageScale(cell: CellSize): number {
   return Math.max(1, Math.round((cell.cellHpx / CSS_PX_PER_CELL_HEIGHT) * SCALE_STEPS) / SCALE_STEPS);
 }
 
-/** The most cells, up to `cells`, that span a whole number of CSS px; at least one such step. */
 function usableCells(cells: number, cellPx: number, scale: number): number {
   const scaleSteps = scale * SCALE_STEPS;
   const step = scaleSteps / gcd(scaleSteps, cellPx * SCALE_STEPS);
@@ -82,7 +76,6 @@ export function hasMargins({ screen, left, cols, rows }: FrameGeometry): boolean
   return left > 0 || left + cols < screen.cols || rows < screen.rows - STATUS_ROWS;
 }
 
-/** Herdr hands a local terminal an image through a file only up to this size, decoded to RGBA. */
 export const HERDR_FILE_TRANSFER_BYTES = 16 * 1024 * 1024;
 
 function insideHerdr(env: NodeJS.ProcessEnv): boolean {

@@ -9,7 +9,6 @@ const setMode = (mode: number) => `${ESC}[?${mode}h`;
 const resetMode = (mode: number) => `${ESC}[?${mode}l`;
 const HIDE_CURSOR = `${ESC}[?25l`;
 const SHOW_CURSOR = `${ESC}[?25h`;
-// Unlike CSI J, CSI 2J also deletes the kitty images.
 const CLEAR_SCREEN = `${ESC}[2J`;
 const ERASE_BELOW = `${ESC}[J`;
 const cursorTo = (row: number, col: number) => `${ESC}[${row};${col}H`;
@@ -63,10 +62,6 @@ function validCellDimensionPx(n: number): boolean {
   return Number.isInteger(n) && n > 0 && n <= MAX_CELL_PX;
 }
 
-/**
- * An unterminated OSC/DCS/APC would pile up input and kill keys permanently
- * (raw mode swallows even Ctrl-C), so lingerers are dropped and resynced.
- */
 const MAX_PENDING_BYTES = 256;
 const RESYNC_MS = 200;
 
@@ -121,7 +116,6 @@ export function marginsEscape({ screen, left, cols, rows }: FrameGeometry, backg
   return `${ESC}[48;2;${red};${green};${blue}m${cells}${ESC}[0m`;
 }
 
-/** Replaces the one image shown without moving the cursor. Nothing reads the replies, so q=2. */
 export function frameEscape(pngBase64: string, geometry: FrameGeometry, background: Rgb | null): string {
   let transfer = "";
   for (let i = 0; i < pngBase64.length; i += MAX_PAYLOAD_CHUNK_SIZE) {
@@ -253,7 +247,6 @@ export class Terminal {
       if (i + 1 >= buf.length) break;
       const kind = buf[i + 1]!;
       if (kind === CSI_INTRODUCER) {
-        // Malformed CSI consumes only ESC so an embedded Ctrl-C can still quit.
         let j = i + 2;
         while (j < buf.length && buf[j]! >= 0x20 && buf[j]! <= 0x3f) j++;
         if (j >= buf.length) break;

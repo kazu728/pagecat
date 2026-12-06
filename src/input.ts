@@ -20,7 +20,6 @@ const WHEEL_STEPS = [
   [1, 0],
 ] as const;
 
-/** An SGR mouse report. With mode 1016 the position is in the terminal's pixels from the top left. */
 export type MouseReport =
   | { kind: "press" | "release"; button: Button; x: number; y: number }
   | { kind: "move"; button: Button | null; x: number; y: number }
@@ -50,7 +49,6 @@ function firstButton(buttons: number): Button | "none" {
   return PRESSABLE.find((b) => buttons & BUTTON_BITS[b]) ?? "none";
 }
 
-/** Moves and wheel turns are sent at most once per batch, since a trackpad reports hundreds of them for one gesture. */
 export class Mouse {
   private readonly dispatch: (event: MouseEvent) => void;
   private buttons = 0;
@@ -81,15 +79,12 @@ export class Mouse {
         return this.schedule();
       }
       case "move":
-        // A release outside the pane may never be reported, so a move without the button ends the drag.
         if (!report.button && this.buttons) {
           this.flush();
           for (const button of PRESSABLE) if (this.buttons & BUTTON_BITS[button]) this.release(button, x, y);
         }
         this.move = { x, y };
         return this.schedule();
-      // Chrome ends a drag where the last move left it, so the moves held back go first, and a
-      // release first moves to where the button came up.
       case "press":
         if (this.buttons & BUTTON_BITS[report.button]) return;
         this.flush();

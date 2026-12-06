@@ -40,12 +40,10 @@ export class Screencast {
     });
   }
 
-  /** Stops first too: a restart can come before it, and Chrome refuses a start while the screencast runs. */
   start(): Promise<void> {
     return this.restart(async () => {});
   }
 
-  /** Restarts go one at a time, and `between` failing still leaves the screencast running. */
   restart(between: () => Promise<void>): Promise<void> {
     return this.inTurn(async () => {
       await this.session.send("Page.stopScreencast");
@@ -57,7 +55,6 @@ export class Screencast {
     });
   }
 
-  /** A frame should follow soon. Chrome sends only a few frames ahead of pagecat's acks, so the wait starts once pagecat has none in hand. */
   expectFrame(): void {
     this.awaited = true;
     this.scheduleCheck();
