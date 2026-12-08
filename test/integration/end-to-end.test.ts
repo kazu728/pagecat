@@ -77,12 +77,13 @@ class Pane {
     );
   }
 
-  placed(color: readonly [number, number, number]): number {
+  // Rows by their left edge, since Chrome on Linux keeps a column on the right for its scrollbar.
+  placedRows(color: readonly [number, number, number]): number {
     const cell = { cellWpx: this.cell[0], cellHpx: this.cell[1] };
     const geometry = resolveFrameGeometry({ cols: this.cols, rows: this.rows }, cell, pageScale(cell), null);
     const screen = new KittyScreen();
     screen.feed(this.output);
-    return screen.render(geometry).flat().filter((c) => c.join() === color.join()).length;
+    return screen.render(geometry).filter(([left]) => left!.join() === color.join()).length;
   }
 
   status(): string {
@@ -199,11 +200,11 @@ describe("pagecat", { skip: !exe && "no Chrome" }, () => {
     const RED_CSS_PX = 400;
     const html = `<!doctype html><body style="margin: 0"><div style="height: ${RED_CSS_PX}px; background: rgb(${RED})"></div><div style="height: 3000px; background: rgb(${BLUE})"></div></body>`;
     const { pane } = open("long.html", html, { program: "rex" });
-    const [width, scale, notch] = [1456, 2, 31];
-    await pane.until(() => pane.placed(RED) === width * RED_CSS_PX * scale, "the red top of the page");
+    const [scale, notch] = [2, 31];
+    await pane.until(() => pane.placedRows(RED) === RED_CSS_PX * scale, "the red top of the page");
     assert.equal(pane.frames().length, 0);
     pane.type(`${ESC}[<65;100;100M`.repeat(3));
-    await pane.until(() => pane.placed(RED) === width * (RED_CSS_PX * scale - 3 * notch), "the page three notches down");
+    await pane.until(() => pane.placedRows(RED) === RED_CSS_PX * scale - 3 * notch, "the page three notches down");
     await quits(pane, "\x03");
   });
 
