@@ -78,7 +78,7 @@ export function hasMargins({ screen, left, cols, rows }: FrameGeometry): boolean
 
 export const HERDR_FILE_TRANSFER_BYTES = 16 * 1024 * 1024;
 
-function insideHerdr(env: NodeJS.ProcessEnv): boolean {
+export function insideHerdr(env: NodeJS.ProcessEnv): boolean {
   const v = env.HERDR_ENV;
   return v !== undefined && v !== "" && v !== "0";
 }

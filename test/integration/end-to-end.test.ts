@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, afterEach, before, describe, test } from "node:test";
 import { resolveExecutable } from "../../src/chrome.ts";
+import { pageScale, resolveFrameGeometry } from "../../src/geometry.ts";
+import { KittyScreen } from "../support/kitty.ts";
 import { decodePng } from "../support/png.ts";
 
 const exe = await resolveExecutable();
@@ -15,6 +17,7 @@ const TTY = pathToFileURL(join(import.meta.dirname, "../support/tty.ts")).href;
 
 const ESC = "\x1b";
 const CELL_SIZE_QUERY = `${ESC}[16t`;
+const CURSOR_QUERY = `${ESC}[6n`;
 const GRAPHICS_QUERY = /\x1b_G[^;\x1b]*\ba=q\b[^\x1b]*\x1b\\/;
 const FRAME = /\x1b_Ga=T[^;]*;[^\x1b]*\x1b\\(?:\x1b_Gm=[01];[^\x1b]*\x1b\\)*/g;
 const CHUNK = /\x1b_G([^;]*);([^\x1b]*)\x1b\\/g;
@@ -27,6 +30,7 @@ interface PaneOptions {
   rows?: number;
   cell?: [width: number, height: number];
   graphics?: boolean;
+  program?: string;
 }
 
 class Pane {
@@ -35,13 +39,21 @@ class Pane {
   output = "";
   errors = "";
 
-  constructor(path: string, { cols = 104, rows = 33, cell = [14, 31], graphics = true }: PaneOptions = {}) {
+  readonly cols: number;
+  readonly rows: number;
+  readonly cell: readonly [width: number, height: number];
+
+  constructor(path: string, { cols = 104, rows = 33, cell = [14, 31], graphics = true, program }: PaneOptions = {}) {
+    [this.cols, this.rows, this.cell] = [cols, rows, cell];
     const env: NodeJS.ProcessEnv = { ...process.env, PAGECAT_TTY: `${cols}x${rows}` };
     delete env.HERDR_ENV;
+    delete env.TERM_PROGRAM;
+    if (program) env.TERM_PROGRAM = program;
     this.child = spawn(process.execPath, ["--import", TTY, ENTRY, path], { env });
     this.exited = new Promise((resolve) => this.child.once("close", resolve));
     this.child.stderr.on("data", (data) => (this.errors += data));
     const asked = new Set<string>();
+    let cursorReports = 0;
     const answer = (query: string, seen: boolean, reply: string) => {
       if (!seen || asked.has(query)) return;
       asked.add(query);
@@ -51,6 +63,7 @@ class Pane {
       this.output += data;
       answer("cell", this.output.includes(CELL_SIZE_QUERY), `${ESC}[6;${cell[1]};${cell[0]}t`);
       answer("graphics", GRAPHICS_QUERY.test(this.output), `${graphics ? `${ESC}_Gi=31;OK${ESC}\\` : ""}${ESC}[?62;c`);
+      for (const asked = this.output.split(CURSOR_QUERY).length - 1; cursorReports < asked; cursorReports++) this.child.stdin.write(`${ESC}[1;1R`);
     });
   }
 
@@ -62,6 +75,14 @@ class Pane {
     return Array.from(this.output.matchAll(FRAME), ([chunks]) =>
       Buffer.from(Array.from(chunks.matchAll(CHUNK), (m) => m[2]).join(""), "base64"),
     );
+  }
+
+  placed(color: readonly [number, number, number]): number {
+    const cell = { cellWpx: this.cell[0], cellHpx: this.cell[1] };
+    const geometry = resolveFrameGeometry({ cols: this.cols, rows: this.rows }, cell, pageScale(cell), null);
+    const screen = new KittyScreen();
+    screen.feed(this.output);
+    return screen.render(geometry).flat().filter((c) => c.join() === color.join()).length;
   }
 
   status(): string {
@@ -172,6 +193,18 @@ describe("pagecat", { skip: !exe && "no Chrome" }, () => {
       assert.deepEqual([width, height], size);
       await quits(pane, "\x03");
     }
+  });
+
+  test("in Rex the page is drawn from images the terminal keeps, a notch of the wheel moves them at once, and Ctrl-C leaves nothing running", async () => {
+    const RED_CSS_PX = 400;
+    const html = `<!doctype html><body style="margin: 0"><div style="height: ${RED_CSS_PX}px; background: rgb(${RED})"></div><div style="height: 3000px; background: rgb(${BLUE})"></div></body>`;
+    const { pane } = open("long.html", html, { program: "rex" });
+    const [width, scale, notch] = [1456, 2, 31];
+    await pane.until(() => pane.placed(RED) === width * RED_CSS_PX * scale, "the red top of the page");
+    assert.equal(pane.frames().length, 0);
+    pane.type(`${ESC}[<65;100;100M`.repeat(3));
+    await pane.until(() => pane.placed(RED) === width * (RED_CSS_PX * scale - 3 * notch), "the page three notches down");
+    await quits(pane, "\x03");
   });
 
   test("a terminal without kitty graphics is told so, and left as it was", async () => {

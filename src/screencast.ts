@@ -1,11 +1,12 @@
 import type { CDPSession } from "puppeteer-core";
 import { retryThroughHandover } from "./handover.ts";
+import type { Scroll } from "./page.ts";
 
 const FORMAT = { format: "png" } as const;
 const STALL_MS = 1000;
 
 export interface ScreencastHandlers {
-  frame(pngBase64: string): Promise<void>;
+  frame(pngBase64: string, scroll: Scroll): Promise<void>;
   fits(pngBase64: string): boolean;
   stalled(): void;
 }
@@ -27,7 +28,7 @@ export class Screencast {
   constructor(session: CDPSession, handlers: ScreencastHandlers) {
     this.session = session;
     this.handlers = handlers;
-    session.on("Page.screencastFrame", ({ data, sessionId }) => {
+    session.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
       this.handling++;
       this.awaited = !handlers.fits(data);
       if (!this.awaited) this.cancelCheck();
@@ -36,7 +37,7 @@ export class Screencast {
         session.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
         if (this.awaited) this.scheduleCheck();
       };
-      handlers.frame(data).then(done, done);
+      handlers.frame(data, { x: metadata.scrollOffsetX, y: metadata.scrollOffsetY }).then(done, done);
     });
   }
 

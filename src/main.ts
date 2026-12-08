@@ -7,6 +7,7 @@ import { detectFileTransferBytes, type FrameGeometry } from "./geometry.ts";
 import { markdownShell } from "./markdown/page.ts";
 import { Page, type PageEvents } from "./page.ts";
 import { sanitizeTerminalBlock, Terminal } from "./terminal.ts";
+import { placesTiles } from "./tiles.ts";
 import { Viewer } from "./viewer.ts";
 import { watchFile } from "./watch.ts";
 
@@ -112,6 +113,7 @@ async function runApp(path: string, html: boolean): Promise<void> {
       cell,
       path,
       frameBytes: detectFileTransferBytes(),
+      tiles: placesTiles(),
       open: openPage,
       isShuttingDown: () => shuttingDown,
       fail: (e) => shutdown(1, `Chrome failed: ${errorMessage(e)}`),

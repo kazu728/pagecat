@@ -3,13 +3,17 @@ import type { CDPSession, Dialog, Page as BrowserPage, Protocol } from "puppetee
 import type { FrameGeometry } from "./geometry.ts";
 import { retryThroughHandover } from "./handover.ts";
 import type { KeyEvent, MouseEvent } from "./input.ts";
-import { restoreScroll, stepSelectByArrows, stopBounce, takeThemeKey } from "./page-scripts.ts";
+import { reportLayout, restoreScroll, stepSelectByArrows, stopBounce, takeThemeKey } from "./page-scripts.ts";
 import { pngFits } from "./png.ts";
 import { Screencast } from "./screencast.ts";
 
 const WORLD = "pagecat";
 const RESTORE_QUIET_MS = 3000;
 const THEME_KEY_BINDING = "__pagecatThemeKey";
+const LAYOUT_BINDING = "__pagecatLayout";
+const LAYOUT_RESCAN_MS = 100;
+// Chrome on macOS draws its scrollbar over the page's right edge, 15 CSS px wide with the pointer on it.
+const OVERLAY_SCROLLBAR_CSS = 16;
 
 type Theme = "light" | "dark";
 
@@ -17,8 +21,24 @@ export type DialogType = Protocol.Page.DialogType;
 
 const ACCEPTED_DIALOGS: ReadonlySet<DialogType> = new Set(["alert", "beforeunload"]);
 
+export interface Scroll {
+  readonly x: number;
+  readonly y: number;
+}
+
+export type Box = readonly [x: number, y: number, width: number, height: number];
+
+export interface PageLayout extends Scroll {
+  readonly maxScrollY: number;
+  readonly layers: readonly Box[];
+  readonly layersMove: boolean;
+  readonly scrollers: readonly Box[];
+  readonly generation: string;
+}
+
 export interface PageEvents {
-  frame(pngBase64: string): Promise<void>;
+  frame(pngBase64: string, scroll: Scroll): Promise<void>;
+  layout?(layout: PageLayout): void;
   blocked(url: string): void;
   navigated(url: string): void;
   dialog(type: DialogType, message: string): void;
@@ -125,7 +145,7 @@ export class Page {
     session: CDPSession,
     shell: Shell | null,
     geometry: FrameGeometry,
-    frame: (pngBase64: string) => Promise<void>,
+    frame: PageEvents["frame"],
   ) {
     this.page = page;
     this.session = session;
@@ -146,7 +166,7 @@ export class Page {
     events: PageEvents,
   ): Promise<Page> {
     const session = await browserPage.createCDPSession();
-    const page = new Page(browserPage, session, shell, geometry, (png) => events.frame(png));
+    const page = new Page(browserPage, session, shell, geometry, (png, scroll) => events.frame(png, scroll));
     session.on("Page.frameNavigated", ({ frame }) => {
       if (frame.parentId) return;
       page.document = frame.unreachableUrl ?? frame.url;
@@ -156,12 +176,18 @@ export class Page {
     await session.send("Page.enable");
     const shows = shell ? (url: string) => filePath(url) === path : isFile;
     await guardNavigation(browserPage, session, shows, shell, (url) => events.blocked(url), () => void page.refresh().catch(() => {}));
-    session.on("Runtime.bindingCalled", ({ name }) => {
+    session.on("Runtime.bindingCalled", ({ name, payload }) => {
       if (name === THEME_KEY_BINDING) page.setTheme(page.theme === "light" ? "dark" : "light").catch(() => {});
+      if (name === LAYOUT_BINDING) events.layout?.(JSON.parse(payload) as PageLayout);
     });
     await session.send("Runtime.enable");
+    const scripts = [`(${takeThemeKey})("${THEME_KEY_BINDING}")`, `(${stepSelectByArrows})()`, `(${stopBounce})()`];
     await session.send("Runtime.addBinding", { name: THEME_KEY_BINDING, executionContextName: WORLD });
-    for (const source of [`(${takeThemeKey})("${THEME_KEY_BINDING}")`, `(${stepSelectByArrows})()`, `(${stopBounce})()`]) {
+    if (events.layout) {
+      await session.send("Runtime.addBinding", { name: LAYOUT_BINDING, executionContextName: WORLD });
+      scripts.push(`(${reportLayout})("${LAYOUT_BINDING}", ${LAYOUT_RESCAN_MS}, ${OVERLAY_SCROLLBAR_CSS})`);
+    }
+    for (const source of scripts) {
       await session.send("Page.addScriptToEvaluateOnNewDocument", { source, worldName: WORLD });
     }
     if (shell) await browserPage.exposeFunction(shell.followingBinding, (on: boolean) => events.following(on));

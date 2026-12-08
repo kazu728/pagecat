@@ -307,6 +307,7 @@ describe("html page", { skip: !exe && "no Chrome" }, () => {
       cell: CELL,
       path: fixturePath("controls.html"),
       frameBytes: null,
+      tiles: false,
       open: async () => page,
       isShuttingDown: () => false,
       fail: async (e) => {

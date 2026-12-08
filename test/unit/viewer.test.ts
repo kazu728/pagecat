@@ -13,6 +13,7 @@ import { FrameGate, Viewer, type ViewedPage } from "../../src/viewer.ts";
 const ESC = "\x1b";
 const CELL = { cellWpx: 14, cellHpx: 31 };
 const PATH = "/tmp/out/page.html";
+const TOP = { x: 0, y: 0 };
 
 const G = resolveFrameGeometry({ cols: 104, rows: 33 }, CELL, 2, null);
 const SMALLER = resolveFrameGeometry({ cols: 80, rows: 25 }, CELL, 2, null);
@@ -66,7 +67,8 @@ function setup({
   path = PATH,
   quitKeys = "\x03",
   frameBytes = null,
-}: { screen?: ScreenSize; path?: string; quitKeys?: string; frameBytes?: number | null } = {}) {
+  tiles = false,
+}: { screen?: ScreenSize; path?: string; quitKeys?: string; frameBytes?: number | null; tiles?: boolean } = {}) {
   const state = { screen, shuttingDown: false };
   const writes: string[] = [];
   const frames: string[] = [];
@@ -83,10 +85,12 @@ function setup({
       size: () => state.screen,
       write: (s) => void writes.push(s),
       writeAndWait: async (s) => void frames.push(s),
+      roundTrip: async () => {},
     },
     cell: CELL,
     path,
     frameBytes,
+    tiles,
     open: (geometry, e) => {
       openedAt = geometry;
       events = e;
@@ -154,13 +158,13 @@ describe("Viewer", () => {
     const t = setup();
     const g = t.openedAt();
     const fits = fakePng(g.widthPx, g.heightPx, "a");
-    await t.events().frame(fakePng(g.widthPx + 2, g.heightPx, "a"));
-    await t.events().frame(fits);
-    await t.events().frame(fits);
-    await t.events().frame(fakePng(g.widthPx, g.heightPx, "b"));
+    await t.events().frame(fakePng(g.widthPx + 2, g.heightPx, "a"), TOP);
+    await t.events().frame(fits, TOP);
+    await t.events().frame(fits, TOP);
+    await t.events().frame(fakePng(g.widthPx, g.heightPx, "b"), TOP);
     assert.equal(t.frames.length, 2);
     t.state.shuttingDown = true;
-    await t.events().frame(fakePng(g.widthPx, g.heightPx, "c"));
+    await t.events().frame(fakePng(g.widthPx, g.heightPx, "c"), TOP);
     assert.equal(t.frames.length, 2);
   });
 
@@ -231,7 +235,7 @@ describe("Viewer", () => {
     t.resizes[0]!.done.resolve();
     await t.settle();
     assert.deepEqual(t.resizes.map((r) => r.geometry), [resolveFrameGeometry({ cols: 80, rows: 25 }, CELL, 2, null), first]);
-    await t.events().frame(fakePng(first.widthPx, first.heightPx, "a"));
+    await t.events().frame(fakePng(first.widthPx, first.heightPx, "a"), TOP);
     assert.equal(t.frames.length, 1);
   });
 
@@ -254,9 +258,9 @@ describe("Viewer", () => {
 
   test("a frame comes with margins in the color of its left edge", async () => {
     const t = setup(FULL_SCREEN);
-    await t.events().frame(solid(t.openedAt(), WHITE));
+    await t.events().frame(solid(t.openedAt(), WHITE), TOP);
     assert.ok(t.frames.at(-1)!.includes(margins(209, WHITE)));
-    await t.events().frame(solid(t.openedAt(), DARK));
+    await t.events().frame(solid(t.openedAt(), DARK), TOP);
     assert.ok(t.frames.at(-1)!.includes(margins(209, DARK)));
   });
 
@@ -265,14 +269,14 @@ describe("Viewer", () => {
     const g = t.openedAt();
     const noisy = encodePng(g.widthPx, g.heightPx, (x, y) => [(x * 7919 + y * 104729) & 0xff, (x * y) & 0xff, (x ^ y) & 0xff]);
     const plain = solid(g, DARK);
-    await Promise.all([t.events().frame(noisy), t.events().frame(plain)]);
+    await Promise.all([t.events().frame(noisy, TOP), t.events().frame(plain, TOP)]);
     assert.deepEqual(t.frames.map((frame) => frame === frameEscape(plain, g, DARK)), [false, true]);
   });
 
   test("a resize that keeps the image's size and place repaints the margins, without drawing it again", async () => {
     const t = setup(FULL_SCREEN);
     t.opened.resolve(t.page);
-    await t.events().frame(solid(t.openedAt(), DARK));
+    await t.events().frame(solid(t.openedAt(), DARK), TOP);
     t.resize({ cols: 210, rows: 65 });
     await t.settle();
     assert.ok(t.writes.at(-1)!.includes(margins(210, DARK)));
@@ -283,7 +287,7 @@ describe("Viewer", () => {
     const t = setup(FULL_SCREEN);
     t.opened.resolve(t.page);
     const dark = solid(t.openedAt(), DARK);
-    await t.events().frame(dark);
+    await t.events().frame(dark, TOP);
     t.resize({ cols: 211, rows: 65 });
     await until(() => t.frames.length === 2);
     assert.ok(!t.writes.at(-1)!.includes(`${ESC}[2J`));
@@ -295,9 +299,9 @@ describe("Viewer", () => {
   test("a resize that only moves the image, while a frame waits to be drawn, ends on that frame", async () => {
     const t = setup(FULL_SCREEN);
     t.opened.resolve(t.page);
-    await t.events().frame(solid(t.openedAt(), DARK));
+    await t.events().frame(solid(t.openedAt(), DARK), TOP);
     const white = solid(t.openedAt(), WHITE);
-    void t.events().frame(white);
+    void t.events().frame(white, TOP);
     t.resize({ cols: 211, rows: 65 });
     await until(() => t.frames.length === 3);
     const moved = resolveFrameGeometry({ cols: 211, rows: 65 }, CELL, 2, HERDR_FILE_TRANSFER_BYTES);
@@ -308,7 +312,7 @@ describe("Viewer", () => {
     const t = setup();
     t.opened.resolve(t.page);
     const dark = solid(t.openedAt(), DARK);
-    await t.events().frame(dark);
+    await t.events().frame(dark, TOP);
     assert.ok(!t.frames.at(-1)!.includes(`${ESC}[48;2;`));
     t.resize({ cols: 104, rows: 34 });
     await until(() => t.frames.length === 2);
@@ -319,7 +323,7 @@ describe("Viewer", () => {
   test("a resize that changes the image's size clears it and asks the page for a frame of the new size", async () => {
     const t = setup(FULL_SCREEN);
     t.opened.resolve(t.page);
-    await t.events().frame(solid(t.openedAt(), DARK));
+    await t.events().frame(solid(t.openedAt(), DARK), TOP);
     t.resize({ cols: 209, rows: 67 });
     await t.settle();
     assert.ok(t.writes.at(-1)!.startsWith(`${ESC}[2J`));
@@ -341,6 +345,25 @@ describe("Viewer", () => {
       { type: "mouseMoved", x: 50, y: 30, button: "left", buttons: 1 },
       { type: "mouseReleased", x: 50, y: 30, button: "left", buttons: 0, clickCount: 1 },
     ]);
+  });
+
+  test("with tiles, a notch moves the page on the screen at once and still reaches the page, and no frame is drawn whole", async () => {
+    const t = setup({ screen: { cols: 20, rows: 8 }, tiles: true });
+    t.opened.resolve(t.page);
+    await t.settle();
+    const { widthPx, heightPx } = t.openedAt();
+    t.events().layout!({ x: 0, y: 0, maxScrollY: 1000, layers: [], layersMove: false, scrollers: [], generation: "a" });
+    await t.events().frame(encodePng(widthPx, heightPx, (x, y) => [x % 256, y % 256, 0]), TOP);
+    await until(() => t.writes.some((data) => data.includes("_Ga=p,")));
+    const placed = t.writes.length;
+    t.type(`${ESC}[<65;40;30M`);
+    assert.ok(t.writes.slice(placed).some((data) => data.includes("_Ga=p,")));
+    await until(() => t.input.some((event) => event.type === "mouseWheel"));
+    assert.deepEqual(t.frames, []);
+  });
+
+  test("without tiles, the page is not asked for its layout", () => {
+    assert.equal(setup().events().layout, undefined);
   });
 
   test("the status line says follow while the page follows the end, until the page moves to another document", () => {

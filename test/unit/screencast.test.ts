@@ -22,10 +22,11 @@ function setup() {
   const failing = new Set<string>();
   const handled: Deferred<void>[] = [];
   let stalls = 0;
-  let deliver: ((frame: { data: string; sessionId: number }) => void) | null = null;
+  type Frame = { data: string; sessionId: number; metadata: { scrollOffsetX: number; scrollOffsetY: number } };
+  let deliver: ((frame: Frame) => void) | null = null;
   const session = {
     detached: false,
-    on(event: string, handler: (frame: { data: string; sessionId: number }) => void) {
+    on(event: string, handler: (frame: Frame) => void) {
       if (event === "Page.screencastFrame") deliver = handler;
     },
     async send(method: string, params?: { sessionId?: number }) {
@@ -42,7 +43,7 @@ function setup() {
     fits: (png) => png === FITS,
     stalled: () => void stalls++,
   });
-  const frame = (sessionId: number, data = FITS) => deliver!({ data, sessionId });
+  const frame = (sessionId: number, data = FITS) => deliver!({ data, sessionId, metadata: { scrollOffsetX: 0, scrollOffsetY: 0 } });
   return { screencast, sent, failing, handled, frame, stalls: () => stalls };
 }
 
