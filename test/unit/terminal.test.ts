@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import { afterEach, describe, mock, test } from "node:test";
 import { FakeTerminal } from "../support/fake-terminal.ts";
 import { HERDR_FILE_TRANSFER_BYTES, resolveFrameGeometry } from "../../src/geometry.ts";
-import { frameEscape, marginsEscape, resizeEscape, sanitizeTerminalBlock, statusEscape, Terminal, type Input } from "../../src/terminal.ts";
+import {
+  backgroundEscape,
+  frameEscape,
+  marginsEscape,
+  placeEscape,
+  resizeEscape,
+  sanitizeTerminalBlock,
+  statusEscape,
+  Terminal,
+  transmitEscape,
+  type Input,
+} from "../../src/terminal.ts";
 import type { Rgb } from "../../src/png.ts";
 
 const ESC = "\x1b";
@@ -138,8 +149,32 @@ describe("Terminal", () => {
     });
   });
 
+  describe("round trip", () => {
+    test("ends when the terminal answers a cursor report, which is no input; an answer nobody waits for is", async () => {
+      const t = terminal();
+      let done = false;
+      const trip = t.term.roundTrip().then(() => (done = true));
+      assert.equal(t.written.at(-1), `${ESC}[6n`);
+      await Promise.resolve();
+      assert.equal(done, false);
+      t.input(`${ESC}[12;1R`);
+      await trip;
+      assert.deepEqual(t.read, []);
+      t.input(`${ESC}[12;1R`);
+      assert.deepEqual(t.read, [sequence("R", "12;1")]);
+    });
+
+    test("ends after a second without an answer", async () => {
+      mock.timers.enable({ apis: ["setTimeout"] });
+      const t = terminal();
+      const trip = t.term.roundTrip();
+      mock.timers.tick(1000);
+      await trip;
+    });
+  });
+
   describe("alternate screen", () => {
-    test("enters with mouse reports in pixels and a full clear, and restore undoes it", () => {
+    test("enters with mouse reports in pixels and a full clear, and restore undoes it and lets go of every image", () => {
       const { term, written } = terminal();
       term.restore();
       assert.deepEqual(written, []);
@@ -147,7 +182,8 @@ describe("Terminal", () => {
       assert.equal(written.join(""), `${ESC}[?1049h${ESC}[?1003h${ESC}[?1006h${ESC}[?1016h${ESC}[?25l${ESC}[2J`);
       written.length = 0;
       term.restore();
-      assert.equal(written.join(""), `${ESC}_Ga=d,d=A${ESC}\\${ESC}[?25h${ESC}[?1016l${ESC}[?1006l${ESC}[?1003l${ESC}[?1049l`);
+      const images = `${ESC}_Ga=d,d=A${ESC}\\${ESC}_Ga=d,d=R,x=1,y=4294967295${ESC}\\`;
+      assert.equal(written.join(""), `${images}${ESC}[?25h${ESC}[?1016l${ESC}[?1006l${ESC}[?1003l${ESC}[?1049l`);
     });
   });
 
@@ -214,6 +250,33 @@ describe("marginsEscape", () => {
 
   test("is empty when there is no color", () => {
     assert.equal(marginsEscape(WIDE, null), "");
+  });
+});
+
+describe("backgroundEscape", () => {
+  test("paints every cell above the status line in the page's color", () => {
+    const screen = { cols: 9, rows: 4 };
+    const g = resolveFrameGeometry(screen, CELL, 2, 4 * (4 * 14) * (2 * 31));
+    const escape = backgroundEscape(g, BACKGROUND);
+    assert.deepEqual(painted(escape, screen), ["#########", "#########", "#########", "........."]);
+    assert.ok(escape.startsWith(`${ESC}[48;2;13;17;23m`) && escape.endsWith(`${ESC}[0m`));
+  });
+});
+
+describe("transmitEscape", () => {
+  test("stores compressed pixels under an id in chunks, without showing them", () => {
+    const payload = "A".repeat(PROTOCOL_CHUNK_LIMIT) + "B".repeat(10);
+    const chunks = commands(transmitEscape(7, 30, 20, 3, payload));
+    assert.equal(chunks.map((c) => c.payload).join(""), payload);
+    assert.deepEqual(chunks.map((c) => c.keys), [{ a: "t", f: "24", s: "30", v: "20", o: "z", t: "d", i: "7", q: "2", m: "1" }, { m: "0" }]);
+    assert.equal(commands(transmitEscape(8, 1, 1, 4, "AAAA"))[0]!.keys.f, "32");
+  });
+});
+
+describe("placeEscape", () => {
+  test("shows a part of an image from a cell, offset in pixels and stacked by z, without moving the cursor", () => {
+    const placement = { id: 7, source: { x: 0, y: 5, width: 30, height: 10 }, col: 2, row: 3, offsetX: 1, offsetY: 6, z: 1 };
+    assert.equal(placeEscape(placement), `${ESC}[4;3H${ESC}_Ga=p,i=7,p=1,x=0,y=5,w=30,h=10,X=1,Y=6,z=1,C=1,q=2${ESC}\\`);
   });
 });
 

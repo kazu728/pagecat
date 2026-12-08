@@ -9,7 +9,7 @@ const setMode = (mode: number) => `${ESC}[?${mode}h`;
 const resetMode = (mode: number) => `${ESC}[?${mode}l`;
 const HIDE_CURSOR = `${ESC}[?25l`;
 const SHOW_CURSOR = `${ESC}[?25h`;
-const CLEAR_SCREEN = `${ESC}[2J`;
+export const CLEAR_SCREEN = `${ESC}[2J`;
 const ERASE_BELOW = `${ESC}[J`;
 const cursorTo = (row: number, col: number) => `${ESC}[${row};${col}H`;
 const SYNC_START = `${ESC}[?2026h`;
@@ -19,7 +19,11 @@ const APC_END = `${ESC}\\`;
 const MAX_PAYLOAD_CHUNK_SIZE = 4096;
 const IMAGE_ID = 1;
 const PLACEMENT_ID = 1;
-const DELETE_IMAGES = `${APC_START}a=d,d=A${APC_END}`;
+const LAST_IMAGE_ID = 0xffffffff;
+// Placed images go with the screen; ones kept for later scrolling are gone only by their ids.
+const DELETE_IMAGES = `${APC_START}a=d,d=A${APC_END}${APC_START}a=d,d=R,x=${IMAGE_ID},y=${LAST_IMAGE_ID}${APC_END}`;
+const REPORT_CURSOR = `${ESC}[6n`;
+const ROUND_TRIP_TIMEOUT_MS = 1000;
 const MOUSE_ANY_MOTION = 1003;
 const MOUSE_SGR = 1006;
 const MOUSE_SGR_PIXELS = 1016;
@@ -116,14 +120,56 @@ export function marginsEscape({ screen, left, cols, rows }: FrameGeometry, backg
   return `${ESC}[48;2;${red};${green};${blue}m${cells}${ESC}[0m`;
 }
 
-export function frameEscape(pngBase64: string, geometry: FrameGeometry, background: Rgb | null): string {
-  let transfer = "";
-  for (let i = 0; i < pngBase64.length; i += MAX_PAYLOAD_CHUNK_SIZE) {
-    const more = i + MAX_PAYLOAD_CHUNK_SIZE < pngBase64.length ? 1 : 0;
-    const keys = i === 0 ? `a=T,f=100,t=d,i=${IMAGE_ID},p=${PLACEMENT_ID},C=1,q=2,m=${more}` : `m=${more}`;
-    transfer += `${APC_START}${keys};${pngBase64.slice(i, i + MAX_PAYLOAD_CHUNK_SIZE)}${APC_END}`;
+function chunked(firstKeys: string, payload: string): string {
+  let out = "";
+  for (let i = 0; i < payload.length; i += MAX_PAYLOAD_CHUNK_SIZE) {
+    const more = i + MAX_PAYLOAD_CHUNK_SIZE < payload.length ? 1 : 0;
+    const keys = i === 0 ? `${firstKeys},m=${more}` : `m=${more}`;
+    out += `${APC_START}${keys};${payload.slice(i, i + MAX_PAYLOAD_CHUNK_SIZE)}${APC_END}`;
   }
+  return out;
+}
+
+export function frameEscape(pngBase64: string, geometry: FrameGeometry, background: Rgb | null): string {
+  const transfer = chunked(`a=T,f=100,t=d,i=${IMAGE_ID},p=${PLACEMENT_ID},C=1,q=2`, pngBase64);
   return SYNC_START + marginsEscape(geometry, background) + cursorTo(1, geometry.left + 1) + transfer + SYNC_END;
+}
+
+export function transmitEscape(id: number, width: number, height: number, channels: 3 | 4, zlibBase64: string): string {
+  return chunked(`a=t,f=${channels * 8},s=${width},v=${height},o=z,t=d,i=${id},q=2`, zlibBase64);
+}
+
+export interface Placement {
+  readonly id: number;
+  readonly source: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly col: number;
+  readonly row: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly z: number;
+}
+
+export function placeEscape({ id, source, col, row, offsetX, offsetY, z }: Placement): string {
+  const keys = `a=p,i=${id},p=${PLACEMENT_ID},x=${source.x},y=${source.y},w=${source.width},h=${source.height},X=${offsetX},Y=${offsetY},z=${z},C=1,q=2`;
+  return cursorTo(row + 1, col + 1) + `${APC_START}${keys}${APC_END}`;
+}
+
+export function unplaceEscape(id: number): string {
+  return `${APC_START}a=d,d=i,i=${id},p=${PLACEMENT_ID},q=2${APC_END}`;
+}
+
+export function freeEscape(id: number): string {
+  return `${APC_START}a=d,d=I,i=${id},q=2${APC_END}`;
+}
+
+export function synchronized(body: string): string {
+  return body ? SYNC_START + body + SYNC_END : "";
+}
+
+export function backgroundEscape({ screen }: FrameGeometry, [red, green, blue]: Rgb): string {
+  let cells = "";
+  for (let row = 1; row < screen.rows; row++) cells += blankCells(row, 1, screen.cols);
+  return `${ESC}[48;2;${red};${green};${blue}m${cells}${ESC}[0m`;
 }
 
 export function statusEscape({ screen }: FrameGeometry, left: string, right: string): string {
@@ -155,6 +201,7 @@ export class Terminal {
   private reportHandler: ((params: number[]) => void) | null = null;
   private kittyGraphicsReplyHandler: (() => void) | null = null;
   private primaryDaReplyHandler: (() => void) | null = null;
+  private readonly roundTrips: (() => void)[] = [];
 
   constructor(quitKeys: string, stdin: TerminalInput, stdout: TerminalOutput) {
     this.quitKeys = quitKeys;
@@ -191,6 +238,24 @@ export class Terminal {
 
   onResizeEvent(cb: () => void): void {
     this.resizeHandler = cb;
+  }
+
+  // A terminal answers a cursor report in turn, after everything written before it.
+  roundTrip(): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        const at = this.roundTrips.indexOf(done);
+        if (at >= 0) this.roundTrips.splice(at, 1);
+        resolve();
+      }, ROUND_TRIP_TIMEOUT_MS);
+      timer.unref();
+      this.roundTrips.push(done);
+      this.write(REPORT_CURSOR);
+    });
   }
 
   queryCellSize(timeoutMs: number): Promise<CellSize | null> {
@@ -309,6 +374,10 @@ export class Terminal {
     }
     if (ch === "c") {
       this.primaryDaReplyHandler?.();
+      return;
+    }
+    if (ch === "R" && this.roundTrips.length > 0) {
+      this.roundTrips.shift()!();
       return;
     }
     this.input({ type: "sequence", params: paramStr, final: ch });

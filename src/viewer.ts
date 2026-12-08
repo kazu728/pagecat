@@ -1,9 +1,11 @@
 import { basename, dirname, relative } from "node:path";
-import { hasMargins, pageScale, resolveFrameGeometry, sameImage, type CellSize, type FrameGeometry } from "./geometry.ts";
+import { FrameView } from "./frames.ts";
+import { pageScale, resolveFrameGeometry, sameImage, type CellSize, type FrameGeometry } from "./geometry.ts";
 import { keyEvents, Mouse, parseMouse } from "./input.ts";
-import { filePath, type DialogType, type Page, type PageEvents } from "./page.ts";
-import { leftEdgeColor, pngFits, type Rgb } from "./png.ts";
-import { frameEscape, resizeEscape, statusEscape, type Input, type Terminal } from "./terminal.ts";
+import { filePath, type DialogType, type Page, type PageEvents, type PageLayout, type Scroll } from "./page.ts";
+import { pngFits } from "./png.ts";
+import { statusEscape, type Input, type Terminal } from "./terminal.ts";
+import { TileView } from "./tiles.ts";
 
 const KEY_NAMES: Record<string, string> = { "\x03": "Ctrl-C" };
 
@@ -39,19 +41,23 @@ export class FrameGate {
     this.last = pngBase64;
     return true;
   }
-
-  get shown(): string | null {
-    return this.last;
-  }
 }
 
 export type ViewedPage = Pick<Page, "resize" | "mouse" | "key" | "reload">;
 
+interface Display {
+  show(pngBase64: string, scroll: Scroll): Promise<void>;
+  resize(geometry: FrameGeometry, kept: boolean): string;
+  wheel?(notches: number, x: number, y: number): void;
+  showLayout?(layout: PageLayout): void;
+}
+
 export interface ViewerDeps {
-  terminal: Pick<Terminal, "quitKeys" | "size" | "write" | "writeAndWait">;
+  terminal: Pick<Terminal, "quitKeys" | "size" | "write" | "writeAndWait" | "roundTrip">;
   cell: CellSize;
   path: string;
   frameBytes: number | null;
+  tiles: boolean;
   open(geometry: FrameGeometry, events: PageEvents): Promise<ViewedPage>;
   isShuttingDown(): boolean;
   fail(error: unknown): Promise<never>;
@@ -63,16 +69,15 @@ export class Viewer {
   private readonly quitHint: string;
   private geometry: FrameGeometry;
   private readonly gate: FrameGate;
+  private readonly display: Display;
   private readonly page: Promise<ViewedPage>;
   private ready: ViewedPage | null = null;
   private readonly mouse = new Mouse((event) => void this.ready?.mouse(event));
   private pageWork: Promise<void> = Promise.resolve();
-  private drawing: Promise<void> = Promise.resolve();
   private resizePending = false;
   private reloadPending = false;
   private document: string;
   private showsWatchedFile = true;
-  private background: Rgb | null = null;
   private following = false;
   private notice = "";
 
@@ -83,9 +88,15 @@ export class Viewer {
     this.scale = pageScale(deps.cell);
     this.geometry = this.measure(deps.cell);
     this.gate = new FrameGate(this.geometry);
+    this.display = deps.tiles
+      ? new TileView({ write: (data) => this.write(data), roundTrip: () => deps.terminal.roundTrip() }, this.geometry)
+      : new FrameView({ writeAndWait: (data) => deps.terminal.writeAndWait(data), isShuttingDown: deps.isShuttingDown, fail: deps.fail }, this.geometry);
     this.write(this.status());
     this.page = deps.open(this.geometry, {
-      frame: (png) => this.show(png),
+      frame: async (png, scroll) => {
+        if (this.gate.accept(png)) await this.display.show(png, scroll);
+      },
+      layout: this.display.showLayout?.bind(this.display),
       blocked: (url) => this.notify(`blocked ${linkName(url, dirname(deps.path))}`),
       navigated: (url) => this.navigated(url),
       dialog: (type, message) => this.notify(dialogNotice(type, message)),
@@ -104,8 +115,15 @@ export class Viewer {
     const page = this.ready;
     if (!page) return;
     const mouse = parseMouse(input);
-    if (mouse) this.mouse.report(mouse, this.geometry);
-    else for (const event of keyEvents(input)) void page.key(event);
+    if (!mouse) {
+      for (const event of keyEvents(input)) void page.key(event);
+      return;
+    }
+    if (mouse.kind === "wheel" && mouse.dy) {
+      const { left, cell } = this.geometry;
+      this.display.wheel?.(mouse.dy, mouse.x - left * cell.cellWpx, mouse.y);
+    }
+    this.mouse.report(mouse, this.geometry);
   }
 
   resize(cell: CellSize): void {
@@ -113,13 +131,8 @@ export class Viewer {
     this.geometry = this.measure(cell);
     const kept = sameImage(previous, this.geometry);
     if (!kept) this.gate.expect(this.geometry);
-    this.write(resizeEscape(this.geometry, kept, this.background) + this.status());
-    if (kept) {
-      const shown = this.gate.shown;
-      const redraw = previous.left !== this.geometry.left || (this.background === null && hasMargins(this.geometry));
-      if (shown && redraw) this.draw(shown).catch((e) => this.deps.fail(e));
-      return;
-    }
+    this.write(this.display.resize(this.geometry, kept) + this.status());
+    if (kept) return;
     this.resizePending = true;
     this.enqueue(async (page) => {
       if (!this.resizePending) return;
@@ -145,20 +158,6 @@ export class Viewer {
         await this.deps.fail(e);
       }
     });
-  }
-
-  private async show(pngBase64: string): Promise<void> {
-    if (this.gate.accept(pngBase64)) await this.draw(pngBase64);
-  }
-
-  private draw(pngBase64: string): Promise<void> {
-    const drawn = this.drawing.then(async () => {
-      this.background = hasMargins(this.geometry) ? await leftEdgeColor(pngBase64) : null;
-      if (this.deps.isShuttingDown() || !pngFits(pngBase64, this.geometry)) return;
-      await this.deps.terminal.writeAndWait(frameEscape(pngBase64, this.geometry, this.background));
-    });
-    this.drawing = drawn.catch(() => {});
-    return drawn;
   }
 
   private navigated(url: string): void {
